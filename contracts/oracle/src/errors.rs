@@ -52,4 +52,8 @@ pub enum Error {
     OracleDeviationTooHigh = 24,
     /// Price feed has stalled and no new data is available.
     OracleFeedNotFound = 41,
+    /// Fewer active reporters than required quorum (#1106).
+    InsufficientReporters = 901,
+    /// Price update deviated beyond maximum allowed threshold (#1106).
+    PriceDeviationExceeded = 902,
 }

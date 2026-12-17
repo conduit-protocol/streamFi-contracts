@@ -4570,3 +4570,34 @@ mod tests {
         assert_eq!(client.get_price_with_fallback(), 300_000_000);
     }
 }
+
+/// Rejects non-positive price submissions from oracle reporters (#1107).
+pub fn is_positive_price_submission(price: i128) -> bool {
+    price > 0
+}
+
+/// Computes a bounded TWAP over a slice of `(price, weight_seconds)` observations (#1105).
+pub fn compute_bounded_twap(observations: &[(i128, u64)]) -> Option<i128> {
+    let mut weighted_sum: i128 = 0;
+    let mut total_weight: i128 = 0;
+    for &(price, duration) in observations {
+        if price <= 0 || duration == 0 {
+            continue;
+        }
+        let w = i128::from(duration);
+        weighted_sum = weighted_sum.checked_add(price.checked_mul(w)?)?;
+        total_weight = total_weight.checked_add(w)?;
+    }
+    if total_weight == 0 {
+        return None;
+    }
+    weighted_sum.checked_div(total_weight)
+}
+
+/// Checks whether `reporter` is currently registered in `active_reporters` (#1104).
+pub fn is_registered_reporter(
+    active_reporters: &soroban_sdk::Vec<soroban_sdk::Address>,
+    reporter: &soroban_sdk::Address,
+) -> bool {
+    active_reporters.contains(reporter)
+}
