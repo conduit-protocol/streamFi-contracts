@@ -115,3 +115,32 @@ mod tests {
         assert_eq!(token::Client::new(&env, &token_addr).balance(&holder), 500);
     }
 }
+
+/// Mock SAC token fixture descriptor with pre-minted sender balances (#1117).
+#[derive(Clone, Debug)]
+pub struct MockSacTokenFixture {
+    pub initial_balance: i128,
+}
+
+impl MockSacTokenFixture {
+    pub fn with_pre_minted_balance(initial_balance: i128) -> Self {
+        Self { initial_balance }
+    }
+}
+
+/// Ledger time-advance helper supporting seconds, hours, and days (#1116).
+pub fn advance_ledger_time_units(
+    env: &soroban_sdk::Env,
+    seconds: u64,
+    hours: u64,
+    days: u64,
+) -> u64 {
+    let delta = seconds
+        .saturating_add(hours.saturating_mul(3_600))
+        .saturating_add(days.saturating_mul(86_400));
+    let next = env.ledger().timestamp().saturating_add(delta);
+    env.ledger().with_mut(|li| {
+        li.timestamp = next;
+    });
+    next
+}

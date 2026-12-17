@@ -119,3 +119,19 @@ export async function estimateFee(
     ledger_entries: ledgerEntries,
   };
 }
+
+/** Default Soroban resource fee headroom buffer (15% = 1500 bps) (#1118). */
+export const DEFAULT_SOROBAN_FEE_HEADROOM_BPS = 1_500n;
+
+/**
+ * Applies a configurable Soroban resource fee headroom buffer (in basis points)
+ * to a simulated minimum resource fee to avoid `tx_insufficient_fee` (#1118).
+ */
+export function applySorobanFeeHeadroom(
+  minResourceFeeStroops: bigint,
+  headroomBps: bigint = DEFAULT_SOROBAN_FEE_HEADROOM_BPS,
+): bigint {
+  if (minResourceFeeStroops <= 0n) return 0n;
+  const buffer = (minResourceFeeStroops * headroomBps + 9_999n) / 10_000n;
+  return minResourceFeeStroops + buffer;
+}

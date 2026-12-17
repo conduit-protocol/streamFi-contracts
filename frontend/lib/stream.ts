@@ -161,3 +161,22 @@ export class StreamAppSDK {
     return await estimateFee(this.rpcUrl, streamId, callerAddress, operation);
   }
 }
+/**
+ * Deterministic stroop-to-display formatter using pure BigInt arithmetic to
+ * preserve full precision without IEEE-754 floating-point rounding (#1119).
+ */
+export function formatStroopsDeterministic(
+  stroops: bigint | string | number,
+  decimals = 7,
+  maxFractionDigits = 7,
+): string {
+  const raw = typeof stroops === 'bigint' ? stroops : BigInt(stroops);
+  const negative = raw < 0n;
+  const abs = negative ? -raw : raw;
+  const scale = 10n ** BigInt(decimals);
+  const whole = abs / scale;
+  const frac = abs % scale;
+  const fracPadded = frac.toString().padStart(decimals, '0').slice(0, maxFractionDigits).replace(/0+$/, '');
+  const sign = negative ? '-' : '';
+  return fracPadded.length > 0 ? `${sign}${whole.toString()}.${fracPadded}` : `${sign}${whole.toString()}`;
+}
