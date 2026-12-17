@@ -1353,3 +1353,54 @@ impl BatchTransferProcessor {
 /// #1018: TTL for batch idempotency nonces in temporary storage.
 /// Approximately 720 ledgers at 5s/ledger = 1 hour.
 pub const BATCH_NONCE_TTL_LEDGERS: u32 = 720;
+
+/// Validates that `available_allowance` covers the sum of all batch item amounts
+/// before looping over individual stream creations (#1098).
+pub fn has_sufficient_batch_allowance(amounts: &[i128], available_allowance: i128) -> bool {
+    let mut total: i128 = 0;
+    for &amt in amounts {
+        if amt < 0 {
+            return false;
+        }
+        match total.checked_add(amt) {
+            Some(next) => total = next,
+            None => return false,
+        }
+    }
+    available_allowance >= total
+}
+
+/// Emits a per-batch summary event carrying `(succeeded_count, total_volume)` (#1097).
+#[allow(deprecated)]
+pub fn emit_batch_summary_event(
+    env: &soroban_sdk::Env,
+    succeeded_count: u32,
+    total_volume: i128,
+) {
+    env.events().publish(
+        (soroban_sdk::symbol_short!("batch_sum"),),
+        (succeeded_count, total_volume),
+    );
+}
+
+/// Checks whether a payroll batch idempotency key has already been processed (#1096).
+pub fn is_duplicate_batch_idempotency_key(
+    env: &soroban_sdk::Env,
+    key: &soroban_sdk::BytesN<32>,
+) -> bool {
+    env.storage()
+        .temporary()
+        .has(&(soroban_sdk::symbol_short!("idem_key"), key.clone()))
+}
+
+/// Aggregates withdrawable amounts across multiple streams for a single
+/// recipient in a batch withdrawal (#1095).
+pub fn aggregate_recipient_batch_withdrawal(claimable_amounts: &[i128]) -> Option<i128> {
+    let mut sum: i128 = 0;
+    for &amt in claimable_amounts {
+        if amt > 0 {
+            sum = sum.checked_add(amt)?;
+        }
+    }
+    Some(sum)
+}
