@@ -234,6 +234,8 @@ pub enum DataKey {
     ProposalVetoRecord(u64),
     /// Token supply at proposal snapshot for dynamic quorum calculations (Issue #910).
     ProposalTokenSupplySnapshot(u64),
+    /// Persistent replay guard recording that proposal `u64` has been executed (#971).
+    ProposalExecuted(u64),
 }
 
 /// Adds `proposal_id` to the status index for `status` if it is not present.
@@ -478,15 +480,33 @@ pub fn get_veto_record(env: &Env, proposal_id: u64) -> Option<ProposalVeto> {
 }
 
 /// Saves the token supply snapshot at proposal creation for dynamic quorum calculations (Issue #910).
-pub fn save_token_supply_snapshot(env: &Env, proposal_id: u64, supply: u64) {
-    env.storage()
-        .instance()
-        .set(&DataKey::ProposalTokenSupplySnapshot(proposal_id), &supply);
+pub fn save_token_supply_snapshot(env: &Env, proposal_id: u64, total_supply: u64) {
+    env.storage().instance().set(
+        &DataKey::ProposalTokenSupplySnapshot(proposal_id),
+        &total_supply,
+    );
 }
 
-/// Retrieves the token supply snapshot for dynamic quorum calculations (Issue #910).
+/// Retrieves the token supply snapshot for a proposal (Issue #910).
 pub fn get_token_supply_snapshot(env: &Env, proposal_id: u64) -> Option<u64> {
     env.storage()
         .instance()
         .get(&DataKey::ProposalTokenSupplySnapshot(proposal_id))
+}
+
+/// Returns `true` if `proposal_id` has already been marked as executed in persistent storage (#971).
+pub fn is_proposal_executed(env: &Env, proposal_id: u64) -> bool {
+    let key = DataKey::ProposalExecuted(proposal_id);
+    let executed = env.storage().persistent().get::<_, bool>(&key).unwrap_or(false);
+    if executed {
+        drip_common::ttl::bump_persistent(env, &key);
+    }
+    executed
+}
+
+/// Marks `proposal_id` as executed in persistent storage so it can never be replayed (#971).
+pub fn mark_proposal_executed(env: &Env, proposal_id: u64) {
+    let key = DataKey::ProposalExecuted(proposal_id);
+    env.storage().persistent().set(&key, &true);
+    drip_common::ttl::bump_persistent(env, &key);
 }
