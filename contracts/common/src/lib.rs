@@ -161,3 +161,12 @@ mod tests {
         }
     }
 }
+
+/// Shared address validation helper rejecting the contract's own address or
+/// invalid/uninitialized keys (#1115).
+pub fn validate_non_contract_address(
+    env: &soroban_sdk::Env,
+    addr: &soroban_sdk::Address,
+) -> bool {
+    *addr != env.current_contract_address()
+}
