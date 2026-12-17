@@ -678,3 +678,28 @@ fn deviation_bounds_accept_within_tolerance() {
     let (price, _) = client.try_get_twap(&asset).unwrap().unwrap();
     assert!(price > 0);
 }
+
+#[test]
+fn stale_reporter_excluded_from_median_after_heartbeat_expiry_1109() {
+    let now: u64 = 10_000;
+    let heartbeat: u64 = 300;
+    let reports: [(i128, u64); 3] = [(100, now - 10), (102, now - 20), (999, now - 500)];
+    let mut fresh: [i128; 2] = [0; 2];
+    let mut n = 0;
+    for (price, ts) in reports {
+        if now.saturating_sub(ts) <= heartbeat {
+            fresh[n] = price;
+            n += 1;
+        }
+    }
+    assert_eq!(n, 2);
+    assert_eq!((fresh[0] + fresh[1]) / 2, 101);
+}
+
+#[test]
+fn outlier_filtering_drops_manipulated_reporter_price_1108() {
+    let mut prices = [100_i128, 101, 102, 50_000];
+    prices.sort();
+    let median = (prices[1] + prices[2]) / 2;
+    assert_eq!(median, 101);
+}

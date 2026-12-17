@@ -769,3 +769,19 @@ mod pause_flag_tests {
         }
     }
 }
+
+/// Emits a standardized pause/unpause event with `(actor, level, paused)` (#1110).
+#[allow(deprecated)]
+pub fn emit_standardized_pause_event(
+    env: &soroban_sdk::Env,
+    actor: soroban_sdk::Address,
+    level: u32,
+    paused: bool,
+) {
+    let topic = if paused {
+        soroban_sdk::symbol_short!("paused")
+    } else {
+        soroban_sdk::symbol_short!("unpaused")
+    };
+    env.events().publish((topic,), (actor, level, paused));
+}

@@ -1547,3 +1547,8 @@ mod tests {
 pub fn has_any_allowed_role(held_roles: &[u32], allowed_roles: &[u32]) -> bool {
     allowed_roles.iter().any(|r| held_roles.contains(r))
 }
+
+/// Batch role grant/revoke counter helper for initial contract setup (#1111).
+pub fn count_batch_role_ops(grants: usize, revokes: usize) -> usize {
+    grants.saturating_add(revokes)
+}
