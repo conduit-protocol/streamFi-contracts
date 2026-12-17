@@ -9,6 +9,8 @@
 export interface Token {
   label: string;
   address: string;
+  symbol?: string;
+  name?: string;
 }
 
 /** A Stellar/Soroban network selectable in `NetworkSwitcher`. */

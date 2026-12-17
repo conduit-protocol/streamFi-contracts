@@ -67,3 +67,34 @@
   font-size: 0.9rem;
   color: var(--color-accent, #89b4fa);
 }
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 2rem 1.5rem;
+  border: 1px dashed var(--color-border, #313145);
+  border-radius: 0.5rem;
+  text-align: center;
+}
+
+.emptyState h3,
+.emptyState p {
+  margin: 0;
+}
+
+.ctaButton {
+  padding: 0.75rem 1.25rem;
+  background: var(--color-accent, #89b4fa);
+  color: var(--color-surface, #1e1e2e);
+  border: none;
+  border-radius: 0.375rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ctaButton:focus-visible {
+  outline: 2px solid var(--color-accent, #89b4fa);
+  outline-offset: 2px;
+}

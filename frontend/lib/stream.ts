@@ -1,4 +1,4 @@
-import { StreamSDK, StreamInfo } from '../src/streams';
+import { StreamSDK, StreamInfo, CancelPreview } from '../src/streams';
 import { estimateFee, StreamOperation, FeeEstimate } from './estimateFee';
 
 export interface StreamActionParams {
@@ -113,6 +113,26 @@ export class StreamAppSDK {
     ).catch(() => undefined);
 
     return { transactionXDR, feeEstimate };
+  }
+
+  /**
+   * Cancel a stream
+   */
+  async cancel(params: StreamActionParams): Promise<{ transactionXDR: string }> {
+    const transactionXDR = await this.sdk.cancel(
+      params.streamId,
+      params.callerAddress,
+      params.sourceAccount
+    );
+
+    return { transactionXDR };
+  }
+
+  /**
+   * Estimate the accrued/refund split of cancelling now
+   */
+  async getCancelPreview(streamId: string, sourceAccount: string): Promise<CancelPreview> {
+    return await this.sdk.getCancelPreview(streamId, sourceAccount);
   }
 
   /**

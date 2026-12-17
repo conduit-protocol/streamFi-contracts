@@ -3,6 +3,7 @@ import { StreamAppSDK } from '../lib/stream';
 import { estimateFee, FeeEstimate } from '../lib/estimateFee';
 import { StreamInfo } from './streams';
 import styles from './StreamManagement.module.css';
+import { CancelStreamModal } from './CancelStreamModal';
 
 const RPC_URL = process.env.REACT_APP_RPC_URL ?? 'https://soroban-testnet.stellar.org';
 
@@ -26,6 +27,8 @@ export const StreamManagement: React.FC<StreamManagementProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [feeEstimate, setFeeEstimate] = useState<FeeEstimate | null>(null);
+
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const sdk = useMemo(() => new StreamAppSDK(RPC_URL), []);
 
@@ -164,6 +167,34 @@ export const StreamManagement: React.FC<StreamManagementProps> = ({
     }
   };
 
+  const loadCancelPreview = useCallback(
+    () => sdk.getCancelPreview(streamId, sourceAccount),
+    [sdk, streamId, sourceAccount],
+  );
+
+  const handleConfirmCancel = async () => {
+    setConfirmingCancel(false);
+
+    try {
+      setLoading(true);
+      setError(null);
+      setSuccess(null);
+
+      const result = await sdk.cancel({
+        streamId,
+        callerAddress: currentUserAddress,
+        sourceAccount,
+        rpcUrl: RPC_URL,
+      });
+
+      setSuccess(`Cancel transaction prepared (not yet submitted). Transaction XDR: ${result.transactionXDR.slice(0, 50)}...`);
+    } catch (err) {
+      setError(`Failed to cancel stream: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const estimateOperatorFee = async () => {
     try {
       const fee = await estimateFee(RPC_URL, streamId, currentUserAddress, 'SetOperator');
@@ -295,6 +326,25 @@ export const StreamManagement: React.FC<StreamManagementProps> = ({
           </button>
         </div>
       </div>
+
+      <div className={styles.formGroup}>
+        <button
+          type="button"
+          onClick={() => setConfirmingCancel(true)}
+          disabled={loading}
+          className={styles.danger}
+        >
+          Cancel Stream
+        </button>
+      </div>
+
+      {confirmingCancel && (
+        <CancelStreamModal
+          loadPreview={loadCancelPreview}
+          onConfirm={handleConfirmCancel}
+          onClose={() => setConfirmingCancel(false)}
+        />
+      )}
 
       {feeEstimate && (
         <div className={styles.feeEstimate}>

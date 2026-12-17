@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { gql } from "@apollo/client";
 import { useQuery } from "@apollo/client/react";
 import styles from "./Dashboard.module.css";
+import { StreamCreation } from "./StreamCreation";
 
 export const GET_DASHBOARD_SUMMARY = gql`
   query GetDashboardSummary {
@@ -48,6 +49,8 @@ export const Dashboard: React.FC = () => {
   // dereference an undefined value.
   const [selectedMetric, setSelectedMetric] = useState<MetricKey | null>(null);
 
+  const [showCreate, setShowCreate] = useState(false);
+
   if (timedOut) return <p>Error loading dashboard: Request timed out.</p>;
   if (loading) return <p>Loading dashboard...</p>;
   if (error) return <p>Error loading dashboard: {error.message}</p>;
@@ -57,6 +60,33 @@ export const Dashboard: React.FC = () => {
     totalStreamed: 0,
     totalWithdrawn: 0,
   };
+
+  // `totalStreamed` distinguishes a first-time user from one whose streams have ended.
+  if (summary.activeStreams === 0 && summary.totalStreamed === 0) {
+    return (
+      <div className={styles.dashboard}>
+        <h2 className={styles.title}>Dashboard</h2>
+        {showCreate ? (
+          <StreamCreation />
+        ) : (
+          <div className={styles.emptyState}>
+            <h3>No streams yet</h3>
+            <p>
+              A stream pays a recipient continuously, second by second. You need
+              their Stellar address, a deposit amount and a rate per second.
+            </p>
+            <button
+              type="button"
+              className={styles.ctaButton}
+              onClick={() => setShowCreate(true)}
+            >
+              Create your first stream
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={styles.dashboard}>

@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { validateStreamPayload } from '../lib/validateStreamPayload';
+import { parsePositiveInt, validateStreamPayload } from '../lib/validateStreamPayload';
 import { estimateFee, FeeEstimate } from '../lib/estimateFee';
 import { StreamOperation } from '../lib/estimateFee';
 
 const RPC_TIMEOUT_MS = 10_000;
 const FEE_DEBOUNCE_MS = 500;
+const SECONDS_PER_HOUR = 3_600n;
+const SECONDS_PER_DAY = 86_400n;
 const FACTORY_ADDRESS = process.env.REACT_APP_FACTORY_ADDRESS ?? '';
 const RPC_URL = process.env.REACT_APP_RPC_URL ?? 'https://soroban-testnet.stellar.org';
 
@@ -38,6 +40,9 @@ export const StreamCreation: React.FC = () => {
   const [feeLoading, setFeeLoading] = useState(false);
   const [feeError, setFeeError] = useState<string | null>(null);
   const feeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // BigInt keeps i128-sized rates exact; `null` until the rate is a valid integer.
+  const flowRate = parsePositiveInt(ratePerSecond);
 
   const validateCurrentInputs = () => {
     const result = validateStreamPayload({
@@ -132,6 +137,13 @@ export const StreamCreation: React.FC = () => {
         Rate per second
         <input value={ratePerSecond} onChange={(e) => { setRatePerSecond(e.target.value); validateCurrentInputs(); }} />
       </label>
+
+      {flowRate !== null && (
+        <div className="flow-rate-preview" aria-live="polite">
+          <p>Per hour: {(flowRate * SECONDS_PER_HOUR).toLocaleString()} base units</p>
+          <p>Per day: {(flowRate * SECONDS_PER_DAY).toLocaleString()} base units</p>
+        </div>
+      )}
 
       {(feeEstimate || feeLoading || feeError) && (
         <div className="fee-estimate">

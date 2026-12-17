@@ -36,7 +36,7 @@ export interface ValidationResult {
  * Returns `null` when the value is missing or not a canonical positive
  * integer (the caller turns that into the user-facing error).
  */
-function parsePositiveInt(value: string | undefined): bigint | null {
+export function parsePositiveInt(value: string | undefined): bigint | null {
   if (value === undefined || !POSITIVE_INT_RE.test(value)) {
     return null;
   }

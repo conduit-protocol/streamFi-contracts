@@ -5,8 +5,9 @@ import {
   xdr,
   Networks,
   nativeToScVal,
+  scValToNative,
 } from '@stellar/stellar-sdk';
-import { Server as SorobanRpc } from '@stellar/stellar-sdk/rpc';
+import { Api, Server as SorobanRpc } from '@stellar/stellar-sdk/rpc';
 
 export interface StreamConfig {
   sender: string;
@@ -28,6 +29,15 @@ export interface StreamInfo {
   withdrawn: string;
   paused_at: string;
   flags: string;
+}
+
+/** Mirrors `FLAG_CANCELLED` in the DripStream contract. */
+const FLAG_CANCELLED = 0x04;
+
+/** How `cancel` would split the stream's balance, in token base units. */
+export interface CancelPreview {
+  accrued: bigint;
+  refund: bigint;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -171,6 +181,72 @@ export class StreamSDK {
 
     const prepared = await this.server.prepareTransaction(transaction);
     return prepared.toXDR();
+  }
+
+  /**
+   * Cancel a stream, settling accrued and unstreamed balances
+   */
+  async cancel(
+    streamId: string,
+    caller: string,
+    sourceAccount: string
+  ): Promise<string> {
+    const account = await this.server.getAccount(sourceAccount);
+
+    const transaction = new TransactionBuilder(account, {
+      fee: '100',
+      networkPassphrase: this.networkPassphrase,
+    })
+      .addOperation(
+        new Contract(streamId).call('cancel', Address.fromString(caller).toScVal())
+      )
+      .setTimeout(30)
+      .build();
+
+    const prepared = await this.server.prepareTransaction(transaction);
+    return prepared.toXDR();
+  }
+
+  /**
+   * Estimate the settlement `cancel` would perform now, using the same
+   * arithmetic as the contract: the recipient gets `min(withdrawable, balance)`
+   * and the sender gets the remainder.
+   */
+  async getCancelPreview(streamId: string, sourceAccount: string): Promise<CancelPreview> {
+    const account = await this.server.getAccount(sourceAccount);
+
+    // Simulation runs a view function without submitting a transaction.
+    const read = async <T>(contractId: string, method: string, ...args: xdr.ScVal[]): Promise<T> => {
+      const transaction = new TransactionBuilder(account, {
+        fee: '100',
+        networkPassphrase: this.networkPassphrase,
+      })
+        .addOperation(new Contract(contractId).call(method, ...args))
+        .setTimeout(30)
+        .build();
+
+      const simulation = await this.server.simulateTransaction(transaction);
+      if (Api.isSimulationError(simulation)) {
+        throw new Error(simulation.error);
+      }
+      if (!simulation.result) {
+        throw new Error(`No result returned by ${method}`);
+      }
+      return scValToNative(simulation.result.retval) as T;
+    };
+
+    const info = await read<{ token: string; flags: number }>(streamId, 'info');
+    if (info.flags & FLAG_CANCELLED) {
+      throw new Error('This stream is already cancelled.');
+    }
+
+    const [withdrawable, balance] = await Promise.all([
+      read<bigint>(streamId, 'withdrawable'),
+      read<bigint>(info.token, 'balance', Address.fromString(streamId).toScVal()),
+    ]);
+
+    const accrued = withdrawable < balance ? withdrawable : balance;
+    return { accrued, refund: balance - accrued };
   }
 
   /**

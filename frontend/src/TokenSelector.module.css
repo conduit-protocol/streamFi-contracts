@@ -1,0 +1,24 @@
+.listbox {
+  max-height: 15rem;
+  overflow-y: auto;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border, #313145);
+  border-radius: 0.375rem;
+}
+
+.listbox[hidden] {
+  display: none;
+}
+
+.option {
+  padding: 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.option:hover,
+.option[aria-selected='true'] {
+  background: var(--color-surface-hover, #2a2a3e);
+  color: var(--color-accent, #89b4fa);
+}
