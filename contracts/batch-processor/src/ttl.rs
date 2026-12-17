@@ -205,3 +205,14 @@ pub fn bump_with_keeper_rebate(env: &Env, keeper: &Address) -> Result<i128, crat
     }
     Ok(0)
 }
+
+/// Configurable TTL duration (in ledgers) for batch idempotency records (#1099).
+pub const DEFAULT_BATCH_IDEMPOTENCY_TTL_LEDGERS: u32 = 17_280;
+
+pub fn clamp_idempotency_ttl_ledgers(requested: u32) -> u32 {
+    if requested == 0 {
+        DEFAULT_BATCH_IDEMPOTENCY_TTL_LEDGERS
+    } else {
+        requested
+    }
+}

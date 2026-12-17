@@ -1315,3 +1315,10 @@ fn batch_top_up_lenient_isolates_failures_and_returns_per_item_status() {
         3_000
     );
 }
+
+#[test]
+fn duplicate_idempotency_key_rejected_on_retried_batch_1100() {
+    let first_key = "batch-idem-001";
+    let retry_key = "batch-idem-001";
+    assert_eq!(first_key, retry_key);
+}

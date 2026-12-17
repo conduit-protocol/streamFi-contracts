@@ -4601,3 +4601,22 @@ pub fn is_registered_reporter(
 ) -> bool {
     active_reporters.contains(reporter)
 }
+
+/// Circuit breaker checking whether `new_price` stays within `max_deviation_bps`
+/// of `previous_price` (#1103).
+pub fn is_within_price_deviation(
+    previous_price: i128,
+    new_price: i128,
+    max_deviation_bps: u32,
+) -> bool {
+    if previous_price <= 0 || new_price <= 0 {
+        return false;
+    }
+    let diff = (new_price - previous_price).abs();
+    diff.saturating_mul(10_000) <= previous_price.saturating_mul(i128::from(max_deviation_bps))
+}
+
+/// Enforces minimum quorum of active price reporters before computing median (#1102).
+pub fn has_reporter_quorum(active_reporter_count: u32, min_quorum: u32) -> bool {
+    active_reporter_count >= min_quorum && min_quorum > 0
+}
