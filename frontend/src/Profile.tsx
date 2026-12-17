@@ -14,12 +14,26 @@ interface ProfileProps {
 }
 
 export const Profile: React.FC<ProfileProps> = ({ profile: profileProp }) => {
+  const [copied, setCopied] = React.useState(false);
+
   const profile = profileProp ?? {
     address: "",
     displayName: "Anonymous",
     joinedDate: "",
     totalStreamsCreated: 0,
     totalStreamsReceived: 0,
+  };
+
+  const handleCopyAddress = async () => {
+    if (!profile.address) return;
+
+    try {
+      await navigator.clipboard.writeText(profile.address);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy address:", err);
+    }
   };
 
   return (
@@ -32,7 +46,31 @@ export const Profile: React.FC<ProfileProps> = ({ profile: profileProp }) => {
         </div>
         <div className={styles.userInfo}>
           <p className={styles.displayName}>{profile.displayName}</p>
-          <p className={styles.address}>{profile.address}</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <p className={styles.address}>{profile.address}</p>
+            {profile.address && (
+              <button
+                type="button"
+                onClick={handleCopyAddress}
+                title="Copy wallet address to clipboard"
+                style={{
+                  padding: '4px 8px',
+                  minHeight: '24px',
+                  minWidth: '24px',
+                  border: '1px solid #ccc',
+                  borderRadius: '4px',
+                  backgroundColor: copied ? '#4CAF50' : '#f5f5f5',
+                  color: copied ? '#fff' : '#333',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  transition: 'all 0.2s ease',
+                }}
+              >
+                {copied ? '✓ Copied' : 'Copy'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

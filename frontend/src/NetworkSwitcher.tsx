@@ -10,9 +10,10 @@ const NETWORKS: Network[] = [
 
 interface NetworkSwitcherProps {
   onNetworkChanged?: (network: Network) => void;
+  isSubmitting?: boolean;
 }
 
-export const NetworkSwitcher: React.FC<NetworkSwitcherProps> = ({ onNetworkChanged }) => {
+export const NetworkSwitcher: React.FC<NetworkSwitcherProps> = ({ onNetworkChanged, isSubmitting }) => {
   const [currentNetwork, setCurrentNetwork] = useState<Network>(NETWORKS[0]);
   const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +67,11 @@ export const NetworkSwitcher: React.FC<NetworkSwitcherProps> = ({ onNetworkChang
     return () => abortRef.current?.abort();
   }, []);
 
+  const isDisabled = switching || isSubmitting;
+  const disabledReason = isSubmitting
+    ? 'Network cannot be changed while a transaction is pending'
+    : 'Switching network...';
+
   return (
     <div className="network-switcher">
       <label htmlFor="network-select">Network</label>
@@ -76,7 +82,8 @@ export const NetworkSwitcher: React.FC<NetworkSwitcherProps> = ({ onNetworkChang
           const network = NETWORKS.find((n) => n.id === e.target.value);
           if (network) switchNetwork(network);
         }}
-        disabled={switching}
+        disabled={isDisabled}
+        title={isDisabled ? disabledReason : ''}
       >
         {NETWORKS.map((n) => (
           <option key={n.id} value={n.id}>
@@ -85,6 +92,7 @@ export const NetworkSwitcher: React.FC<NetworkSwitcherProps> = ({ onNetworkChang
         ))}
       </select>
       {switching && <span>Switching network...</span>}
+      {isSubmitting && <span className="network-locked">Transaction pending - network locked</span>}
       {error && <span className="network-error">{error}</span>}
     </div>
   );

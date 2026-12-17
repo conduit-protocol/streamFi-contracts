@@ -121,7 +121,21 @@ export const MobileView: React.FC = () => {
         </ul>
       )}
 
-      <button type="submit" disabled={loading}>
+      <button
+        type="submit"
+        disabled={loading}
+        style={{
+          minHeight: '44px',
+          padding: '12px 16px',
+          fontSize: '16px',
+          fontWeight: 'bold',
+          borderRadius: '4px',
+          border: 'none',
+          cursor: loading ? 'not-allowed' : 'pointer',
+          width: '100%',
+          transition: 'opacity 0.2s ease'
+        }}
+      >
         {loading ? 'Submitting...' : 'Submit'}
       </button>
     </form>
