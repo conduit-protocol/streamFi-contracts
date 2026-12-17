@@ -12,29 +12,21 @@
 /// `Some(ttl::bump)` (see `drip_common::rbac::require_role_or_admin`).
 pub use drip_common::ttl::bump_instance as bump;
 
-/// Extends proposal storage TTL to cover the entire proposal lifecycle.
-///
-/// Ensures proposal entries remain available through the execution window to prevent
-/// storage expiration before execution completes. Extends TTL by timelock_delay +
-/// execution_window_secs to cover the full proposal lifetime from creation through
-/// potential delayed execution.
-pub fn extend_for_proposal(env: &soroban_sdk::Env, timelock_secs: u64, execution_window_secs: u64) {
-    let total_lifetime = timelock_secs.saturating_add(execution_window_secs);
-    drip_common::ttl::extend_instance(env, total_lifetime);
-}
-
-/// #1015: Bump persistent storage TTL when a vote is cast on a proposal.
-/// Ensures the proposal record survives through the execution window
-/// even for proposals with long voting + timelock durations.
-#[allow(dead_code)]
-pub fn bump_on_vote(env: &soroban_sdk::Env, timelock_secs: u64, execution_window_secs: u64) {
-    extend_for_proposal(env, timelock_secs, execution_window_secs);
-}
-
-/// #1015: Bump persistent storage TTL when a proposal is executed.
-/// Ensures the proposal record and all related state remain retrievable
-/// through final archiving.
-#[allow(dead_code)]
-pub fn bump_on_execute(env: &soroban_sdk::Env, timelock_secs: u64, execution_window_secs: u64) {
-    extend_for_proposal(env, timelock_secs, execution_window_secs);
+/// Proposals and receipts share the instance TTL. Include voting ledgers
+/// directly and round the delay plus execution window up to whole ledgers.
+pub fn extend_for_proposal(
+    env: &soroban_sdk::Env,
+    voting_ledgers: u32,
+    lifetime_secs: u64,
+) -> Result<(), crate::Error> {
+    let required = u64::from(voting_ledgers) + lifetime_secs.div_ceil(5) + 1;
+    let max = env.storage().max_ttl();
+    if required > u64::from(max) {
+        return Err(crate::Error::InvalidParam);
+    }
+    let target = (required as u32)
+        .saturating_add(drip_common::ttl::MIN_TTL_LEDGERS)
+        .min(max);
+    env.storage().instance().extend_ttl(target, target);
+    Ok(())
 }

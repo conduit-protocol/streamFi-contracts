@@ -26,7 +26,7 @@ pub struct Action {
     pub target: Address,
     /// Function selector/name to invoke on the target contract.
     pub function: String,
-    /// Serialized parameters for the action execution.
+    /// XDR-encoded Vec<Val> arguments, or empty bytes for no arguments.
     pub params: Bytes,
 }
 
@@ -72,6 +72,8 @@ pub struct Proposal {
     pub snapshot_ledger: u32,
     /// Window (in seconds) within which the proposal must be executed after passing.
     pub execution_window_secs: u64,
+    /// Inclusive deadline fixed when the proposal is created.
+    pub expires_at: u64,
     /// Current status of the proposal.
     pub status: ProposalStatus,
     /// Number of votes cast in favor.
@@ -80,6 +82,24 @@ pub struct Proposal {
     pub against_votes: u64,
     /// Batched actions to execute atomically when proposal passes (Issue #911).
     pub actions: Vec<Action>,
+}
+
+/// Older records have no deadline. Use the original minimum delay for
+/// those records so a later config change cannot revive stale proposals.
+pub fn load_proposal(env: &Env, id: u64) -> Option<Proposal> {
+    use soroban_sdk::{IntoVal, Map, Symbol, TryFromVal, Val};
+    let mut fields: Map<Symbol, Val> = env.storage().instance().get(&DataKey::Proposal(id))?;
+    let expiry = Symbol::new(env, "expires_at");
+    if !fields.contains_key(expiry.clone()) {
+        let created = u64::try_from_val(env, &fields.get(Symbol::new(env, "created_at"))?).ok()?;
+        let window =
+            u64::try_from_val(env, &fields.get(Symbol::new(env, "execution_window_secs"))?).ok()?;
+        let deadline = created
+            .saturating_add(crate::DripGovernor::MIN_EXECUTION_DELAY)
+            .saturating_add(window);
+        fields.set(expiry, deadline.into_val(env));
+    }
+    Proposal::try_from_val(env, &fields.to_val()).ok()
 }
 
 /// Record of a proposal veto action by security guardian or emergency multisig (Issue #909).
@@ -287,7 +307,7 @@ pub fn proposals_by_status(env: &Env, status: ProposalStatus) -> Vec<u64> {
 /// Returns `false` when no proposal exists under `proposal_id`.
 pub fn set_proposal_status(env: &Env, proposal_id: u64, new_status: ProposalStatus) -> bool {
     let proposal_key = DataKey::Proposal(proposal_id);
-    let Some(mut proposal) = env.storage().instance().get::<_, Proposal>(&proposal_key) else {
+    let Some(mut proposal) = load_proposal(env, proposal_id) else {
         return false;
     };
 

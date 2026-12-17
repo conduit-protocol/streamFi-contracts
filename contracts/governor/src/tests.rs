@@ -733,3 +733,207 @@ fn test_comprehensive_voting_power_snapshotting_across_ledger_boundaries() {
         Err(Ok(Error::InsufficientVotingWeight))
     );
 }
+
+#[contract]
+struct Target;
+
+#[contractimpl]
+impl Target {
+    pub fn record(env: Env, value: u32) {
+        env.storage()
+            .instance()
+            .set(&symbol_short!("value"), &value);
+    }
+
+    pub fn value(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&symbol_short!("value"))
+            .unwrap_or(0)
+    }
+}
+
+fn record_action(env: &Env, target: &Address) -> Action {
+    use soroban_sdk::{xdr::ToXdr, Val};
+    let args: Vec<Val> = soroban_sdk::vec![env, 42_u32.into_val(env)];
+    Action {
+        target: target.clone(),
+        function: String::from_str(env, "record"),
+        params: args.to_xdr(env),
+    }
+}
+
+#[test]
+fn proposal_lifecycle_executes_target_once_at_deadline() {
+    use soroban_sdk::testutils::storage::Instance;
+    let (env, admin, recipient, factory) = create_test_env();
+    // Keep the independent token and target alive while advancing the ledger.
+    env.ledger().set_min_persistent_entry_ttl(250_000);
+    let id = env.register_contract(None, DripGovernor);
+    let client = DripGovernorClient::new(&env, &id);
+    client.initialize(&admin, &recipient, &factory);
+    configure_proposal_stake(&env, &client, &admin);
+    client.set_governance_supply(&admin, &2);
+    client.set_min_quorum_bps(&admin, &10_000);
+    let delay = 1_200_001_u64;
+    client.set_timelock_delay(&admin, &delay);
+    let target = env.register_contract(None, Target);
+    let result = TargetClient::new(&env, &target);
+    let start = env.ledger().timestamp();
+    let period = client.config().voting_period_ledgers;
+    let proposal = client.propose_actions(
+        &admin,
+        &60,
+        &soroban_sdk::vec![&env, record_action(&env, &target)],
+    );
+    let deadline = start + delay + 60;
+    assert_eq!(client.get_proposal(&proposal).expires_at, deadline);
+    env.as_contract(&id, || {
+        assert!(env.storage().instance().get_ttl() >= period + (delay + 60).div_ceil(5) as u32);
+    });
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + period);
+    env.ledger().set_timestamp(start + u64::from(period) * 5);
+    client.cast_vote(&admin, &proposal, &true);
+    assert_eq!(
+        client.get_proposal(&proposal).status,
+        ProposalStatus::Active
+    );
+    env.ledger().set_timestamp(start + delay - 1);
+    assert_eq!(
+        client.try_execute_proposal(&admin, &proposal),
+        Err(Ok(Error::TimelockNotMet))
+    );
+    env.ledger().set_timestamp(start + delay);
+    assert_eq!(
+        client.try_execute_proposal(&admin, &proposal),
+        Err(Ok(Error::QuorumNotMet))
+    );
+    assert_eq!(result.value(), 0);
+    client.cast_vote(&Address::generate(&env), &proposal, &true);
+    env.ledger()
+        .set_sequence_number(env.ledger().sequence() + (delay + 60).div_ceil(5) as u32 - period);
+    env.ledger().set_timestamp(deadline);
+    assert_eq!(
+        client.try_cast_vote(&admin, &proposal, &true),
+        Err(Ok(Error::AlreadyVoted))
+    );
+    client.execute_proposal(&admin, &proposal);
+    assert_eq!(result.value(), 42);
+    assert_eq!(
+        client.get_proposal(&proposal).status,
+        ProposalStatus::Executed
+    );
+    assert_eq!(
+        client.try_execute_proposal(&admin, &proposal),
+        Err(Ok(Error::ProposalNotPending))
+    );
+}
+
+#[test]
+fn expired_proposals_cannot_be_revived_by_changing_delay() {
+    let (env, admin, recipient, factory) = create_test_env();
+    let id = env.register_contract(None, DripGovernor);
+    let client = DripGovernorClient::new(&env, &id);
+    client.initialize(&admin, &recipient, &factory);
+    configure_proposal_stake(&env, &client, &admin);
+    assert_eq!(
+        client.try_propose(&admin, &u64::MAX),
+        Err(Ok(Error::InvalidParam))
+    );
+    let proposal = client.propose(&admin, &10);
+    let deadline = client.get_proposal(&proposal).expires_at;
+    client.set_timelock_delay(&admin, &(DripGovernor::MIN_EXECUTION_DELAY + 11));
+    env.ledger().set_timestamp(deadline + 1);
+    assert_eq!(
+        client.try_execute_proposal(&admin, &proposal),
+        Err(Ok(Error::ProposalExpired))
+    );
+    assert_eq!(
+        client.try_cast_vote(&admin, &proposal, &true),
+        Err(Ok(Error::ProposalExpired))
+    );
+}
+
+#[test]
+fn failed_batch_rolls_back_target_and_proposal_status() {
+    let (env, admin, recipient, factory) = create_test_env();
+    let id = env.register_contract(None, DripGovernor);
+    let client = DripGovernorClient::new(&env, &id);
+    client.initialize(&admin, &recipient, &factory);
+    configure_proposal_stake(&env, &client, &admin);
+    let target = env.register_contract(None, Target);
+    let action = record_action(&env, &target);
+    let mut invalid = action.clone();
+    invalid.function = String::from_str(&env, "invalid name");
+    let proposal = client.propose_actions(&admin, &60, &soroban_sdk::vec![&env, action, invalid]);
+    env.ledger()
+        .set_timestamp(client.get_proposal(&proposal).expires_at);
+    assert!(client.try_execute_proposal(&admin, &proposal).is_err());
+    assert_eq!(TargetClient::new(&env, &target).value(), 0);
+    assert_eq!(
+        client.get_proposal(&proposal).status,
+        ProposalStatus::Pending
+    );
+}
+
+#[test]
+fn last_active_admin_survives_single_and_batch_revocation() {
+    let (env, admin, recipient, factory) = create_test_env();
+    let id = env.register_contract(None, DripGovernor);
+    let client = DripGovernorClient::new(&env, &id);
+    client.initialize(&admin, &recipient, &factory);
+    let other = Address::generate(&env);
+    client.grant_role(&admin, &Role::Admin, &other);
+    client.grant_role(&admin, &Role::Admin, &other);
+    assert_eq!(client.admin_count(), 2);
+    let both = soroban_sdk::vec![&env, other.clone(), admin.clone()];
+    assert_eq!(
+        client.try_revoke_role_batch(&admin, &Role::Admin, &both),
+        Err(Ok(Error::LastAdmin))
+    );
+    assert_eq!(client.admin_count(), 2);
+    client.revoke_role(&admin, &Role::Admin, &other);
+    // Simulate an expiring assignment from before the public API banned it.
+    env.as_contract(&id, || {
+        role::grant_with_expiration(&env, Role::Admin, &other, Some(10));
+    });
+    env.ledger().set_timestamp(10);
+    assert_eq!(client.admin_count(), 1);
+    assert_eq!(
+        client.try_revoke_role(&admin, &Role::Admin, &admin),
+        Err(Ok(Error::LastAdmin))
+    );
+    assert!(client.has_role(&Role::Admin, &admin));
+}
+
+#[test]
+fn legacy_proposals_keep_a_bounded_execution_window() {
+    use soroban_sdk::{Map, Val};
+    let (env, admin, recipient, factory) = create_test_env();
+    let id = env.register_contract(None, DripGovernor);
+    let client = DripGovernorClient::new(&env, &id);
+    client.initialize(&admin, &recipient, &factory);
+    configure_proposal_stake(&env, &client, &admin);
+    let proposal = client.propose(&admin, &60);
+    let deadline = client.get_proposal(&proposal).expires_at;
+    env.as_contract(&id, || {
+        let key = DataKey::Proposal(proposal);
+        let store = env.storage().instance();
+        let mut fields: Map<Symbol, Val> = store.get(&key).unwrap();
+        fields.remove(Symbol::new(&env, "expires_at"));
+        store.set(&key, &fields);
+    });
+    client.set_timelock_delay(&admin, &1_200_000);
+    assert_eq!(client.get_proposal(&proposal).expires_at, deadline);
+    env.ledger().set_timestamp(deadline + 1);
+    assert_eq!(
+        client.try_execute_proposal(&admin, &proposal),
+        Err(Ok(Error::ProposalExpired))
+    );
+    client.cancel_proposal(&admin, &proposal);
+    assert_eq!(
+        client.get_proposal(&proposal).status,
+        ProposalStatus::Cancelled
+    );
+}

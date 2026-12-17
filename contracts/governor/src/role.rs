@@ -55,10 +55,12 @@ pub fn super_admin_count(env: &Env) -> u32 {
 
 /// Number of accounts currently holding `Role::Admin` (zero pre-initialization).
 ///
-/// Part of the governor RBAC surface; no contract entry point calls it yet.
-#[allow(dead_code)]
 pub fn admin_count(env: &Env) -> u32 {
-    rbac::admin_count(env, &DataKey::AdminCount)
+    // The shared counter includes expired legacy assignments until cleanup.
+    rbac::role_members(env, &members_key(Role::Admin))
+        .iter()
+        .filter(|member| has_role(env, Role::Admin, member))
+        .count() as u32
 }
 
 /// Grants `role` to `account` with an optional expiration timestamp (Issue #692).
@@ -151,6 +153,9 @@ pub fn require_revoke_privilege(
 ///   freezing every protocol parameter. Returns `true` if the role was newly
 ///   revoked, or `false` if the account did not hold it.
 pub fn revoke(env: &Env, role: Role, account: &Address) -> Result<bool, Error> {
+    if role == Role::Admin && has_role(env, role, account) && admin_count(env) <= 1 {
+        return Err(Error::LastAdmin);
+    }
     let count_key = match role {
         Role::SuperAdmin => &DataKey::SuperAdminCount,
         Role::Admin => &DataKey::AdminCount,
