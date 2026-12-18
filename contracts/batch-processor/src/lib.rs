@@ -13,7 +13,7 @@ use soroban_sdk::{
 
 pub use ttl::MaintenanceReserve;
 
-/// Maximum number of transfers permitted in a single batch (Issue #677).
+/// Maximum number of items processed in a single batch (Issue #677).
 ///
 /// Bounded to 30 to prevent transaction CPU instruction budget limits in Soroban host.
 pub const MAX_BATCH_SIZE: u32 = 30;
@@ -168,6 +168,13 @@ impl Error {
 #[contract]
 pub struct BatchTransferProcessor;
 
+fn validate_batch_size(count: u32) -> Result<(), Error> {
+    if count > MAX_BATCH_SIZE {
+        return Err(Error::BatchTooLarge);
+    }
+    Ok(())
+}
+
 /// Emitted by `initialize` when the processor's admin is first set.
 fn event_initialized(env: &Env, admin: &Address) {
     env.events()
@@ -219,9 +226,7 @@ fn batch_emergency_toggle(
     if admin != &stored {
         return Err(Error::NotAuthorized);
     }
-    if stream_ids.len() > MAX_BATCH_SIZE {
-        return Err(Error::BatchTooLarge);
-    }
+    validate_batch_size(stream_ids.len())?;
     admin.require_auth();
     if stream_ids.is_empty() {
         return Ok(0);
@@ -287,9 +292,7 @@ fn validate_total(recipients: &Vec<Address>, amounts: &Vec<i128>) -> Result<i128
         return Err(Error::LengthMismatch);
     }
 
-    if amounts.len() > MAX_BATCH_SIZE {
-        return Err(Error::BatchTooLarge);
-    }
+    validate_batch_size(amounts.len())?;
 
     // Validate every amount and accumulate the total in one pass so we
     // pull a single lump sum from the funder instead of N separate auths.
@@ -845,9 +848,7 @@ impl BatchTransferProcessor {
     /// Iterates through streams and invokes `cancel` on each in a single atomic transaction.
     /// Reclaims remaining deposit balances back to the authorized sender/caller.
     pub fn batch_cancel(env: Env, caller: Address, stream_ids: Vec<Address>) -> Result<u32, Error> {
-        if stream_ids.len() > MAX_BATCH_SIZE {
-            return Err(Error::BatchTooLarge);
-        }
+        validate_batch_size(stream_ids.len())?;
         if stream_ids.is_empty() {
             return Ok(0);
         }
@@ -880,9 +881,7 @@ impl BatchTransferProcessor {
         stream_ids: Vec<Address>,
         allow_partial: bool,
     ) -> Result<Vec<BatchResult>, Error> {
-        if stream_ids.len() > MAX_BATCH_SIZE {
-            return Err(Error::BatchTooLarge);
-        }
+        validate_batch_size(stream_ids.len())?;
         let mut results = Vec::new(&env);
         if stream_ids.is_empty() {
             return Ok(results);
@@ -936,9 +935,7 @@ impl BatchTransferProcessor {
         stream_ids: Vec<Address>,
         amounts: Vec<i128>,
     ) -> Result<Vec<(Address, bool, u32)>, Error> {
-        if stream_ids.len() > MAX_BATCH_SIZE {
-            return Err(Error::BatchTooLarge);
-        }
+        validate_batch_size(stream_ids.len())?;
         if !amounts.is_empty() && amounts.len() != stream_ids.len() {
             return Err(Error::LengthMismatch);
         }
@@ -1047,9 +1044,7 @@ impl BatchTransferProcessor {
         if stream_ids.len() != amounts.len() {
             return Err(Error::LengthMismatch);
         }
-        if stream_ids.len() > MAX_BATCH_SIZE {
-            return Err(Error::BatchTooLarge);
-        }
+        validate_batch_size(stream_ids.len())?;
 
         let mut results = Vec::new(&env);
         if stream_ids.is_empty() {
@@ -1173,8 +1168,9 @@ impl BatchTransferProcessor {
 
     /// Adaptively extend batch processor storage TTL based on the longest-lived
     /// stream in `stream_ids` (Issue #889). Returns the computed ledger bump.
-    pub fn bump_ttl_adaptive(env: Env, stream_ids: Vec<Address>) -> u32 {
-        ttl::bump_adaptive_for_streams(&env, &stream_ids)
+    pub fn bump_ttl_adaptive(env: Env, stream_ids: Vec<Address>) -> Result<u32, Error> {
+        validate_batch_size(stream_ids.len())?;
+        Ok(ttl::bump_adaptive_for_streams(&env, &stream_ids))
     }
 
     /// Extend batch processor storage TTL to match target stream expiration (Issue #762).
@@ -1372,11 +1368,7 @@ pub fn has_sufficient_batch_allowance(amounts: &[i128], available_allowance: i12
 
 /// Emits a per-batch summary event carrying `(succeeded_count, total_volume)` (#1097).
 #[allow(deprecated)]
-pub fn emit_batch_summary_event(
-    env: &soroban_sdk::Env,
-    succeeded_count: u32,
-    total_volume: i128,
-) {
+pub fn emit_batch_summary_event(env: &soroban_sdk::Env, succeeded_count: u32, total_volume: i128) {
     env.events().publish(
         (soroban_sdk::symbol_short!("batch_sum"),),
         (succeeded_count, total_volume),

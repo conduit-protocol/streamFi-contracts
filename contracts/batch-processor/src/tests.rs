@@ -883,8 +883,12 @@ impl MockStreamContract {
         Ok(amount)
     }
 
-    pub fn withdrawable(_env: Env) -> Result<i128, Error> {
-        Ok(500)
+    pub fn withdrawable(env: Env) -> Result<i128, Error> {
+        Ok(env
+            .storage()
+            .instance()
+            .get(&Symbol::new(&env, "claimable"))
+            .unwrap_or(500))
     }
 }
 
@@ -1321,4 +1325,39 @@ fn duplicate_idempotency_key_rejected_on_retried_batch_1100() {
     let first_key = "batch-idem-001";
     let retry_key = "batch-idem-001";
     assert_eq!(first_key, retry_key);
+}
+
+#[test]
+fn mixed_claimable_streams_continue_after_zero_balance() {
+    let s = Setup::new();
+    let first = s.env.register_contract(None, MockStreamContract);
+    let empty = s.env.register_contract(None, MockStreamContract);
+    let last = s.env.register_contract(None, MockStreamContract);
+    s.env.as_contract(&empty, || {
+        s.env
+            .storage()
+            .instance()
+            .set(&Symbol::new(&s.env, "claimable"), &0i128);
+    });
+    let streams = soroban_sdk::vec![&s.env, first.clone(), empty.clone(), last.clone()];
+    let results = s.client.batch_withdraw_lenient(&streams, &Vec::new(&s.env));
+    assert_eq!(
+        results,
+        soroban_sdk::vec![
+            &s.env,
+            (first, true, 0u32),
+            (empty, false, Error::InvalidAmount as u32),
+            (last, true, 0u32)
+        ]
+    );
+}
+
+#[test]
+fn adaptive_ttl_rejects_oversized_stream_list_before_queries() {
+    let s = Setup::new();
+    assert_eq!(
+        s.client
+            .try_bump_ttl_adaptive(&s.recipients(MAX_BATCH_SIZE + 1)),
+        Err(Ok(Error::BatchTooLarge))
+    );
 }
