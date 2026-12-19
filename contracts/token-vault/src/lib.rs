@@ -12,15 +12,16 @@ use drip_stream::DripStreamClient;
 use errors::Error;
 use soroban_sdk::{contract, contractimpl, contracttype, token, Address, BytesN, Env, Map, Vec};
 use storage::{
-    check_vault_balance, claim_fee_balance, decrement_stream_reserve, get_depositor_token_balance,
-    get_emergency_admin, get_emergency_migration, get_fee_balance, get_max_limit, get_operator,
-    get_operator_withdraw_limit, get_owner, get_owner_proposal_ttl, get_pending_owner,
-    get_pending_owner_proposed_at, get_pending_owner_proposer, get_strategy_swept,
+    check_vault_balance, claim_fee_balance, decrement_stream_reserve, decrement_token_reserved_total,
+    get_depositor_token_balance, get_emergency_admin, get_emergency_migration, get_fee_balance,
+    get_max_limit, get_operator, get_operator_withdraw_limit, get_owner, get_owner_proposal_ttl,
+    get_pending_owner, get_pending_owner_proposed_at, get_pending_owner_proposer, get_strategy_swept,
     get_stream_reserve, get_token, get_token_account_balance, get_token_max_limit,
-    get_token_min_deposit, increment_fee_balance, increment_stream_reserve, is_paused,
-    is_strategy_approved, is_stream_authorized as store_is_stream_authorized, is_token_approved,
-    record_vault_balance, remove_emergency_migration, remove_operator, remove_pending_owner,
-    remove_pending_owner_proposed_at, remove_pending_owner_proposer, set_depositor_token_balance,
+    get_token_min_deposit, increment_fee_balance, increment_stream_reserve,
+    increment_token_reserved_total, is_paused, is_strategy_approved,
+    is_stream_authorized as store_is_stream_authorized, is_token_approved, record_vault_balance,
+    remove_emergency_migration, remove_operator, remove_pending_owner, remove_pending_owner_proposed_at,
+    remove_pending_owner_proposer, reserved_balance_for_token, set_depositor_token_balance,
     set_emergency_admin, set_emergency_migration, set_max_limit, set_operator,
     set_operator_withdraw_limit, set_owner, set_owner_proposal_ttl as store_owner_proposal_ttl,
     set_paused, set_pending_owner, set_pending_owner_proposed_at, set_pending_owner_proposer,
@@ -218,6 +219,12 @@ fn withdraw_payouts(
             events::withdrawn(env, caller, &to, amount, new_balance, by_operator);
         }
 
+        let final_balance = vault_balance(env)?;
+        let reserved = reserved_balance_for_token(env, &token);
+        if reserved > final_balance {
+            return Err(Error::InsufficientVaultLiquidity);
+        }
+
         bump_instance(env);
         Ok(())
     })
@@ -325,6 +332,10 @@ impl TokenVault {
             ttl::extend_balance_ttl(&env, &default_token, &from);
 
             record_vault_balance(&env, &default_token, new_balance);
+            let reserved = reserved_balance_for_token(&env, &default_token);
+            if reserved > new_balance {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
             bump_instance(&env);
             events::deposited(&env, &from, amount, new_balance);
             Ok(())
@@ -430,6 +441,10 @@ impl TokenVault {
                 return Err(Error::DepositTransferFailed);
             }
             record_vault_balance(&env, &default_token, final_balance);
+            let reserved = reserved_balance_for_token(&env, &default_token);
+            if reserved > final_balance {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
 
             bump_instance(&env);
             Ok(())
@@ -563,6 +578,10 @@ impl TokenVault {
             }
 
             record_vault_balance(&env, &default_token, expected_balance);
+            let reserved = reserved_balance_for_token(&env, &default_token);
+            if reserved > expected_balance {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
 
             bump_instance(&env);
             Ok(results)
@@ -1055,6 +1074,11 @@ impl TokenVault {
             set_depositor_token_balance(&env, &from, &token, new_dep_bal);
             ttl::extend_balance_ttl(&env, &token, &from);
 
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+
             bump_instance(&env);
             events::deposited(
                 &env,
@@ -1121,6 +1145,10 @@ impl TokenVault {
                 return Err(Error::WithdrawTransferFailed);
             }
             record_vault_balance(&env, &token, new_vault_bal);
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > new_vault_bal {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
             let by_operator = caller != owner;
             events::withdrawn(&env, &caller, &to, amount, new_vault_bal, by_operator);
             events::vault_withdrawal(&env, &caller, &token, &to, amount, vault_bal, new_vault_bal);
@@ -1648,8 +1676,19 @@ impl TokenVault {
         from.require_auth();
         non_reentrant!(&env, {
             let client = token::Client::new(&env, &token);
+            let before = client.balance(&env.current_contract_address());
             client.transfer(&from, &env.current_contract_address(), &amount);
+            let after = client.balance(&env.current_contract_address());
+            if after != before.checked_add(amount).ok_or(Error::ArithmeticOverflow)? {
+                return Err(Error::DepositTransferFailed);
+            }
             let next = increment_stream_reserve(&env, &stream, &token, amount)?;
+            increment_token_reserved_total(&env, &token, amount)?;
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+            record_vault_balance(&env, &token, after);
             bump_instance(&env);
             Ok(next)
         })
@@ -1678,12 +1717,23 @@ impl TokenVault {
         }
         non_reentrant!(&env, {
             let remaining = decrement_stream_reserve(&env, &stream, &token, amount)?;
+            decrement_token_reserved_total(&env, &token, amount)?;
             let client = token::Client::new(&env, &token);
             let vault_addr = env.current_contract_address();
-            if client.balance(&vault_addr) < amount {
+            let before = client.balance(&vault_addr);
+            if before < amount {
                 return Err(Error::InsufficientVaultLiquidity);
             }
             client.transfer(&vault_addr, &to, &amount);
+            let after = client.balance(&vault_addr);
+            if after != before.checked_sub(amount).ok_or(Error::ArithmeticOverflow)? {
+                return Err(Error::WithdrawTransferFailed);
+            }
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+            record_vault_balance(&env, &token, after);
             bump_instance(&env);
             Ok(remaining)
         })
@@ -1709,8 +1759,19 @@ impl TokenVault {
         from.require_auth();
         non_reentrant!(&env, {
             let client = token::Client::new(&env, &token);
+            let before = client.balance(&env.current_contract_address());
             client.transfer(&from, &env.current_contract_address(), &amount);
+            let after = client.balance(&env.current_contract_address());
+            if after != before.checked_add(amount).ok_or(Error::ArithmeticOverflow)? {
+                return Err(Error::DepositTransferFailed);
+            }
             let total = increment_fee_balance(&env, &token, amount)?;
+            increment_token_reserved_total(&env, &token, amount)?;
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+            record_vault_balance(&env, &token, after);
             bump_instance(&env);
             Ok(total)
         })
@@ -1732,12 +1793,23 @@ impl TokenVault {
         }
         non_reentrant!(&env, {
             let remaining = claim_fee_balance(&env, &token, amount)?;
+            decrement_token_reserved_total(&env, &token, amount)?;
             let client = token::Client::new(&env, &token);
             let vault_addr = env.current_contract_address();
-            if client.balance(&vault_addr) < amount {
+            let before = client.balance(&vault_addr);
+            if before < amount {
                 return Err(Error::InsufficientVaultLiquidity);
             }
             client.transfer(&vault_addr, &to, &amount);
+            let after = client.balance(&vault_addr);
+            if after != before.checked_sub(amount).ok_or(Error::ArithmeticOverflow)? {
+                return Err(Error::WithdrawTransferFailed);
+            }
+            let reserved = reserved_balance_for_token(&env, &token);
+            if reserved > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+            record_vault_balance(&env, &token, after);
             bump_instance(&env);
             Ok(remaining)
         })
@@ -1746,5 +1818,52 @@ impl TokenVault {
     /// Returns cumulative unclaimed protocol fees accrued for `token` (#1075).
     pub fn protocol_fee_balance(env: Env, token: Address) -> i128 {
         get_fee_balance(&env, &token)
+    }
+
+    /// Sweeps unreserved tokens accidentally sent to the vault (Issue #1071).
+    /// Transfers only `actual_balance - reserved_balance` and never touches reserved funds.
+    pub fn sweep_excess(
+        env: Env,
+        caller: Address,
+        token: Address,
+        recipient: Address,
+    ) -> Result<i128, Error> {
+        assert_not_paused(&env)?;
+        caller.require_auth();
+        let owner = get_owner(&env).ok_or(Error::NotInitialized)?;
+        if caller != owner {
+            return Err(Error::NotAuthorized);
+        }
+        if is_zero_address(&env, &recipient) {
+            return Err(Error::InvalidParam);
+        }
+        non_reentrant!(&env, {
+            let client = token::Client::new(&env, &token);
+            let vault_addr = env.current_contract_address();
+            let actual_balance = client.balance(&vault_addr);
+            let reserved = reserved_balance_for_token(&env, &token);
+            let excess = actual_balance
+                .checked_sub(reserved)
+                .ok_or(Error::ArithmeticOverflow)?;
+            if excess <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            client.transfer(&vault_addr, &recipient, &excess);
+            let after = client.balance(&vault_addr);
+            if after
+                != actual_balance
+                    .checked_sub(excess)
+                    .ok_or(Error::ArithmeticOverflow)?
+            {
+                return Err(Error::WithdrawTransferFailed);
+            }
+            let reserved_after = reserved_balance_for_token(&env, &token);
+            if reserved_after > after {
+                return Err(Error::InsufficientVaultLiquidity);
+            }
+            record_vault_balance(&env, &token, after);
+            bump_instance(&env);
+            Ok(excess)
+        })
     }
 }

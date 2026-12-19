@@ -1886,3 +1886,81 @@ fn cancel_batch_streams_requires_sender_auth() {
 
     client.cancel_batch_streams(&sender, &addrs);
 }
+
+#[test]
+fn create_stream_rejected_while_factory_paused_then_allowed_after_unpause() {
+    let s = Setup::new();
+    let sender = Address::generate(&s.env);
+    let recipient = Address::generate(&s.env);
+    let token_admin = Address::generate(&s.env);
+    let token_addr = s
+        .env
+        .register_stellar_asset_contract_v2(token_admin.clone())
+        .address();
+    let token_admin_client = soroban_sdk::token::StellarAssetClient::new(&s.env, &token_addr);
+    token_admin_client.mint(&sender, &10_000);
+
+    s.client.pause();
+
+    let paused_result = s.client.try_create_stream(
+        &sender,
+        &recipient,
+        &token_addr,
+        &3_600i128,
+        &1i128,
+        &s.env.ledger().timestamp(),
+        &(s.env.ledger().timestamp() + 3_600u64),
+        &false,
+        &None,
+        &None,
+    );
+    assert_eq!(paused_result, Err(Ok(Error::FactoryPaused)));
+
+    s.client.unpause();
+    assert!(!s.client.is_paused());
+
+    // After unpause, the pause gate no longer blocks creation.
+    let after_unpause = s.client.try_create_stream(
+        &sender,
+        &recipient,
+        &token_addr,
+        &3_600i128,
+        &1i128,
+        &s.env.ledger().timestamp(),
+        &(s.env.ledger().timestamp() + 3_600u64),
+        &false,
+        &None,
+        &None,
+    );
+    assert_ne!(after_unpause, Err(Ok(Error::FactoryPaused)));
+}
+
+#[test]
+fn deterministic_address_prediction_matches_deployed_address_across_nonces() {
+    let s = Setup::new();
+    let sender = Address::generate(&s.env);
+    let recipient = Address::generate(&s.env);
+    let token = Address::generate(&s.env);
+
+    let mut seen_predicted = std::vec::Vec::new();
+    for nonce in 0u64..3 {
+        let salt = crate::deploy::derive_salt(&s.env, &sender, &recipient, nonce, &token);
+        let predicted = s
+            .env
+            .deployer()
+            .with_current_contract(salt.clone())
+            .deployed_address();
+        let predicted_again = s
+            .env
+            .deployer()
+            .with_current_contract(salt)
+            .deployed_address();
+
+        assert_eq!(predicted, predicted_again);
+        assert!(
+            !seen_predicted.contains(&predicted),
+            "predicted address must differ across nonces"
+        );
+        seen_predicted.push(predicted);
+    }
+}

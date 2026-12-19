@@ -64,6 +64,8 @@ pub enum DataKey {
     FeeBalance(Address),
     /// Allowlist of verified stream contracts authorized to trigger vault withdrawals (#1072).
     AuthorizedStream(Address),
+    /// Aggregate reserved amount per token (stream reserves + accrued protocol fees) (#1070).
+    TokenReservedTotal(Address),
 }
 
 /// Compact composite keys for per-stream vault reservation entries (#1074).
@@ -546,4 +548,67 @@ pub fn set_stream_authorized(env: &Env, stream: &Address, allowed: bool) {
     } else {
         env.storage().instance().remove(&key);
     }
+}
+
+/// Returns the aggregate reserved amount tracked for `token` (#1070).
+pub fn get_token_reserved_total(env: &Env, token: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::TokenReservedTotal(token.clone()))
+        .unwrap_or(0)
+}
+
+fn set_token_reserved_total(env: &Env, token: &Address, amount: i128) {
+    let key = DataKey::TokenReservedTotal(token.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+        return;
+    }
+    env.storage().persistent().set(&key, &amount);
+    drip_common::ttl::bump_persistent(env, &key);
+}
+
+/// Increments aggregate reserved amount tracked for `token` (#1070).
+pub fn increment_token_reserved_total(
+    env: &Env,
+    token: &Address,
+    amount: i128,
+) -> Result<i128, Error> {
+    if amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    let current = get_token_reserved_total(env, token);
+    let next = current
+        .checked_add(amount)
+        .ok_or(Error::ArithmeticOverflow)?;
+    set_token_reserved_total(env, token, next);
+    Ok(next)
+}
+
+/// Decrements aggregate reserved amount tracked for `token` (#1070).
+pub fn decrement_token_reserved_total(
+    env: &Env,
+    token: &Address,
+    amount: i128,
+) -> Result<i128, Error> {
+    if amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    let current = get_token_reserved_total(env, token);
+    if amount > current {
+        return Err(Error::InsufficientVaultBalance);
+    }
+    let next = current
+        .checked_sub(amount)
+        .ok_or(Error::ArithmeticOverflow)?;
+    set_token_reserved_total(env, token, next);
+    Ok(next)
+}
+
+/// Returns total reserved balance for a token that must not be swept (#1071).
+/// Includes per-account credited balances, stream reserves, and accrued protocol fees.
+pub fn reserved_balance_for_token(env: &Env, token: &Address) -> i128 {
+    let liabilities = tracked_liability_for_token(env, token);
+    let stream_and_fee_reserved = get_token_reserved_total(env, token);
+    liabilities.saturating_add(stream_and_fee_reserved)
 }
