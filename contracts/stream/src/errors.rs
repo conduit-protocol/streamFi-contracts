@@ -73,4 +73,6 @@ pub enum Error {
     StreamNotLongTerm = 123,
     NoRecipientProposal = 126,
     RecipientProposalStale = 127,
+    /// The persisted storage layout version does not match the version this build expects (#1048).
+    StorageVersionMismatch = 128,
 }

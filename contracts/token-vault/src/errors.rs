@@ -81,4 +81,8 @@ pub enum Error {
     /// auth failure, distinct from the owner check in `NotAuthorized` and the
     /// operator check in `UnauthorizedOperator`.
     UnauthorizedStream = 213,
+    /// The vault's unallocated token liquidity cannot cover the requested stream commitments.
+    /// Distinct from `InsufficientVaultLiquidity` (token-contract shortfall) and
+    /// `InsufficientVaultReserve` (reserve accounting mismatch) (#1007).
+    InsufficientUnallocatedLiquidity = 214,
 }

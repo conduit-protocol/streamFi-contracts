@@ -1,3 +1,4 @@
+use crate::errors::Error;
 use soroban_sdk::{contracttype, Address, Env, String};
 
 // Bit-flags packed into `StreamInfo::flags`. Kept `pub` so cross-crate
@@ -19,6 +20,16 @@ pub const FLAG_REGULATED_ASSET: u32 = 1 << 3;
 /// Bump this and add an explicit migration check whenever a future
 /// upgrade changes the shape of persisted `StreamInfo`/`Config` data.
 pub const CURRENT_STORAGE_VERSION: u32 = 1;
+
+/// Compact migration guard: succeeds only when the persisted `StorageVersion`
+/// equals `CURRENT_STORAGE_VERSION`. A missing key (instances initialized before
+/// versioning) is treated as a mismatch so callers never assume an unknown layout.
+pub fn ensure_storage_version(env: &Env) -> Result<(), Error> {
+    match env.storage().instance().get::<_, u32>(&DataKey::StorageVersion) {
+        Some(v) if v == CURRENT_STORAGE_VERSION => Ok(()),
+        _ => Err(Error::StorageVersionMismatch),
+    }
+}
 
 #[contracttype]
 #[derive(Clone)]
