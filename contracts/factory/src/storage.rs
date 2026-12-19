@@ -377,6 +377,15 @@ pub enum DataKey {
     /// `write_active_stream_count` / `increment_active_stream_count` /
     /// `decrement_active_stream_count` below, which renew the TTL.
     ActiveStreamCount,
+
+    /// **Instance storage.** Optional token allowlist mode for institutional deployments.
+    /// When enabled, only tokens explicitly allowlisted can be used to create streams.
+    TokenAllowlistEnabled,
+
+    /// **Persistent storage.** Whether a token is allowed when allowlist mode is enabled.
+    /// Key: `DataKey::AllowedToken(Address)` — token contract address
+    /// Value: `bool`
+    AllowedToken(Address),
 }
 
 // ── Active stream count (issue #960) ──────────────────────────────────────

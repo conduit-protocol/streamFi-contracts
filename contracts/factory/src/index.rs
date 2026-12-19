@@ -373,6 +373,7 @@ pub fn migrate_recipient_index(env: &Env, recipient: Address, max_pages: u32) ->
 }
 
 pub fn streams_by_sender(env: &Env, sender: Address, offset: u32, limit: u32) -> StreamPage {
+    let limit = limit.min(PAGE_SIZE);
     let count_key = DataKey::BySenderCount(sender.clone());
     let legacy_key = DataKey::BySender(sender.clone());
     let cursor_key = DataKey::BySenderMigrationCursor(sender.clone());
@@ -392,6 +393,7 @@ pub fn streams_by_sender(env: &Env, sender: Address, offset: u32, limit: u32) ->
 }
 
 pub fn streams_by_recipient(env: &Env, recipient: Address, offset: u32, limit: u32) -> StreamPage {
+    let limit = limit.min(PAGE_SIZE);
     let count_key = DataKey::ByRecipientCount(recipient.clone());
     let legacy_key = DataKey::ByRecipient(recipient.clone());
     let cursor_key = DataKey::ByRecipientMigrationCursor(recipient.clone());
@@ -429,6 +431,7 @@ pub fn get_streams_by_recipient(
     start_index: u32,
     limit: u32,
 ) -> Vec<Address> {
+    let limit = limit.min(PAGE_SIZE);
     let page = streams_by_recipient(env, recipient, start_index, limit);
     let mut addrs = Vec::new(env);
     for id in page.ids.iter() {
@@ -464,6 +467,7 @@ pub fn get_streams_by_token(
     start_index: u32,
     limit: u32,
 ) -> Vec<Address> {
+    let limit = limit.min(PAGE_SIZE);
     let key = DataKey::StreamsByToken(token);
     match env.storage().persistent().get::<_, Vec<Address>>(&key) {
         Some(streams) => {

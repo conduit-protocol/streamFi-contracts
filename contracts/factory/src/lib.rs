@@ -230,6 +230,21 @@ impl DripFactory {
         if is_zero_address(env, token) {
             return Err(Error::InvalidToken);
         }
+        let allowlist_enabled: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::TokenAllowlistEnabled)
+            .unwrap_or(false);
+        if allowlist_enabled {
+            let key = DataKey::AllowedToken(token.clone());
+            let allowed = env.storage().persistent().get::<_, bool>(&key).unwrap_or(false);
+            if env.storage().persistent().has(&key) {
+                crate::ttl::bump_persistent(env, &key);
+            }
+            if !allowed {
+                return Err(Error::TokenNotAllowed);
+            }
+        }
 
         // ── Validation ───────────────────────────────────────────────────
         // Fail early: all input checks run before any state is touched, so
@@ -1076,6 +1091,62 @@ impl DripFactory {
         Self::protocol_fee_bps(env).unwrap_or(default_bps)
     }
 
+    /// Enable or disable token allowlist mode for institutional deployments (governor only).
+    pub fn set_token_allowlist_enabled(env: Env, enabled: bool) -> Result<(), Error> {
+        let governor: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernorAddress)
+            .ok_or(Error::NotInitialized)?;
+        governor.require_auth();
+        env.storage()
+            .instance()
+            .set(&DataKey::TokenAllowlistEnabled, &enabled);
+        ttl::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Allow or disallow a token when token allowlist mode is enabled (governor only).
+    pub fn set_token_allowed(env: Env, token: Address, allowed: bool) -> Result<(), Error> {
+        let governor: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernorAddress)
+            .ok_or(Error::NotInitialized)?;
+        governor.require_auth();
+        let key = DataKey::AllowedToken(token);
+        if allowed {
+            env.storage().persistent().set(&key, &true);
+            crate::ttl::bump_persistent(&env, &key);
+        } else {
+            env.storage().persistent().remove(&key);
+        }
+        ttl::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Read-only: whether token allowlist mode is enabled.
+    pub fn token_allowlist_enabled(env: Env) -> bool {
+        env.storage()
+            .instance()
+            .get(&DataKey::TokenAllowlistEnabled)
+            .unwrap_or(false)
+    }
+
+    /// Read-only: whether a token is explicitly allowlisted.
+    pub fn is_token_allowed(env: Env, token: Address) -> bool {
+        let key = DataKey::AllowedToken(token);
+        let allowed = env
+            .storage()
+            .persistent()
+            .get::<_, bool>(&key)
+            .unwrap_or(false);
+        if env.storage().persistent().has(&key) {
+            crate::ttl::bump_persistent(&env, &key);
+        }
+        allowed
+    }
+
     /// Update the stored stream WASM hash (governor only). Delegates to
     /// [`deploy::set_stream_wasm_hash`].
     ///
@@ -1146,6 +1217,16 @@ impl DripFactory {
             .instance()
             .get(&DataKey::StreamWasmHash)
             .ok_or(Error::NotInitialized)
+    }
+
+    /// Read-only: active stream WASM hash used for new stream deployments.
+    pub fn get_stream_wasm_hash(env: Env) -> Result<BytesN<32>, Error> {
+        Self::stream_wasm_hash(env)
+    }
+
+    /// Read-only: factory contract version.
+    pub fn get_version(env: Env) -> u32 {
+        Self::factory_storage_version(env)
     }
 
     /// Replace this contract's own WASM bytecode.

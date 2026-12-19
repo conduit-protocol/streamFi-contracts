@@ -84,4 +84,6 @@ pub enum Error {
     WasmHashNotRegistered = 310,
     /// Factory is paused and cannot deploy new streams (#962).
     FactoryPaused = 311,
+    /// Token is not allowlisted while token allowlist mode is enabled.
+    TokenNotAllowed = 312,
 }
