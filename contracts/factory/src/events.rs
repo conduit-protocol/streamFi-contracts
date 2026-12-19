@@ -170,6 +170,22 @@ pub fn fee_update_proposed(env: &Env, proposed_fee_bps: u32, eta_ledger: u32) {
     );
 }
 
+/// Emitted when the protocol fee collector address is updated under timelock (Issue #905).
+pub fn fee_collector_updated(env: &Env, old_collector: &Address, new_collector: &Address) {
+    env.events().publish(
+        (Symbol::new(env, "fee_collector_updated"),),
+        (old_collector.clone(), new_collector.clone()),
+    );
+}
+
+/// Emitted when the protocol fee basis points are updated (Issue #766).
+pub fn protocol_fee_bps_updated(env: &Env, old_fee_bps: u32, new_fee_bps: u32) {
+    env.events().publish(
+        (Symbol::new(env, "protocol_fee_bps_updated"),),
+        (old_fee_bps, new_fee_bps),
+    );
+}
+
 /// Emitted when a timelocked protocol fee update is executed (Issue #766).
 pub fn fee_update_executed(env: &Env, old_fee_bps: u32, new_fee_bps: u32) {
     env.events().publish(
@@ -272,4 +288,20 @@ mod tests {
 
         assert_eq!(env.events().all().len(), 1);
     }
+}
+
+/// Emitted when a pending admin ownership transfer is created (Issue #1059).
+pub fn admin_transfer_proposed(env: &Env, from: &Address, to: &Address, eta_ledger: u32) {
+    env.events().publish(
+        (Symbol::new(env, "admin_transfer_proposed"),),
+        (from.clone(), to.clone(), eta_ledger),
+    );
+}
+
+/// Emitted when a pending admin ownership transfer is accepted (Issue #1059).
+pub fn admin_transfer_accepted(env: &Env, from: &Address, to: &Address) {
+    env.events().publish(
+        (Symbol::new(env, "admin_transfer_accepted"),),
+        (from.clone(), to.clone()),
+    );
 }

@@ -42,6 +42,12 @@ pub enum Error {
     InvalidDuration = 27,
     /// The token address is invalid (e.g. the all-zero Stellar account address).
     InvalidToken = 28,
+    /// The proposed fee exceeds the maximum allowed basis points (10,000).
+    InvalidFee = 38,
+    /// The token is not a valid SEP-41 asset or is otherwise unsupported for stream creation.
+    UnsupportedToken = 312,
+    /// The protocol fee basis points are outside the valid range (0–10,000).
+    InvalidFeeBps = 313,
     /// The stream start is too far in the future for the protocol's allowed scheduling window.
     /// `start_time` is further ahead than the protocol's maximum stream
     /// duration allows.

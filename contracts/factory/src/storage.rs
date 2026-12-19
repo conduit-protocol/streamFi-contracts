@@ -199,6 +199,11 @@ pub enum DataKey {
     /// Value: `u64` — the next stream ID to assign
     StreamCount,
 
+    /// **Instance storage.** Pending admin ownership transfer.
+    /// Key: `DataKey::PendingAdmin` (no inner type, discriminant only)
+    /// Value: `Address` — the proposed new admin address (zero address if no pending transfer)
+    PendingAdmin,
+
     /// **Persistent storage.** Maps stream ID to its deployed contract address.
     /// Key: `DataKey::StreamAddr(u64)` — the stream's unique ID
     /// Value: `Address` — the on-chain address of the deployed DripStream contract

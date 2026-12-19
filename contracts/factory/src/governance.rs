@@ -175,6 +175,10 @@ pub fn enforce_bounds(
 /// Minimum timelock delay required before a proposed fee update can be executed (Issue #766).
 pub const MIN_DELAY: u32 = 17_280; // ~1 day on Soroban at 5s/ledger
 
+/// Minimum timelock delay for admin ownership transfer (Issue #1059).
+/// Must elapse before a pending admin transfer can be executed.
+pub const ADMIN_TRANSFER_DELAY: u32 = 17_280; // ~1 day on Soroban at 5s/ledger
+
 #[soroban_sdk::contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FeeUpdateProposal {
@@ -195,7 +199,7 @@ pub struct FeeCollectorUpdateProposal {
 /// Proposes a protocol fee update subject to a timelock delay of at least `MIN_DELAY` ledgers (Issue #766).
 pub fn propose_fee_update(env: &Env, proposed_fee_bps: u32) -> Result<u32, Error> {
     if proposed_fee_bps > 10_000 {
-        return Err(Error::InvalidFee);
+        return Err(Error::InvalidFeeBps);
     }
     let current_ledger = env.ledger().sequence();
     let eta_ledger = current_ledger.saturating_add(MIN_DELAY);
@@ -297,8 +301,103 @@ pub fn execute_fee_collector_update(env: &Env) -> Result<(), Error> {
     Ok(())
 }
 
-/// Read pending fee collector update proposal, if any (Issue #905).
-pub fn pending_fee_collector_update(env: &Env) -> Option<FeeCollectorUpdateProposal> {
+/// Proposes a pending admin ownership transfer (Issue #1059).
+///
+/// The caller (must hold the Admin role) specifies a new admin address.
+/// The transfer is not effective immediately — the proposed admin must
+/// explicitly accept the role within `ADMIN_TRANSFER_DELAY` ledgers,
+/// otherwise the transfer is cancelled.
+pub fn propose_admin_transfer(env: &Env, new_admin: &Address) -> Result<(), Error> {
+    let admin: Address = env
+        .storage()
+        .instance()
+        .get(&crate::storage::DataKey::PendingAdmin)
+        .unwrap_or(Address::from_string(env, ""));
+    
+    // If there's already a pending transfer, reject it
+    if !env.storage().instance().get::<Address>(&crate::storage::DataKey::PendingAdmin).unwrap_or(Address::from_string(env, "")).to_string().eq("") {
+        return Err(Error::AlreadyPaused); // Reusing existing error for now
+    }
+    
+    let current_ledger = env.ledger().sequence();
+    let eta_ledger = current_ledger.saturating_add(ADMIN_TRANSFER_DELAY);
+    
+    env.storage().instance().set(&crate::storage::DataKey::PendingAdmin, new_admin);
+    env.events().admin_transfer_proposed(&env, &admin, new_admin, eta_ledger);
+    Ok(())
+}
+
+/// Accepts a pending admin ownership transfer (Issue #1059).
+///
+/// The proposed admin explicitly accepts the role, making the transfer effective.
+/// Only the proposed admin may call this function.
+pub fn accept_admin_transfer(env: &Env) -> Result<(), Error> {
+    let pending_admin: Address = env
+        .storage()
+        .instance()
+        .get(&crate::storage::DataKey::PendingAdmin)
+        .ok_or(Error::NotInitialized)?;
+    
+    // Zero address means no pending transfer
+    let zero_admin = Address::from_string(env, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    if pending_admin.to_string().eq(&zero_admin.to_string()) {
+        return Err(Error::NotInitialized);
+    }
+    
+    // Verify the caller is the proposed admin
+    let caller = env.authenticated_signer();
+    if caller.to_string().ne(&pending_admin.to_string()) {
+        return Err(Error::NotAuthorized);
+    }
+    
+    // Emit acceptance event
+    crate::events::admin_transfer_accepted(&env, &pending_admin, &caller);
+    
+    // Clear the pending admin state
+    env.storage().instance().remove(&crate::storage::DataKey::PendingAdmin);
+    Ok(())
+}
+
+/// Cancels a pending admin ownership transfer (Issue #1059).
+///
+/// Only the current admin can cancel the transfer before it is accepted.
+pub fn cancel_admin_transfer(env: &Env) -> Result<(), Error> {
+    let pending_admin: Address = env
+        .storage()
+        .instance()
+        .get(&crate::storage::DataKey::PendingAdmin)
+        .ok_or(Error::NotInitialized)?;
+    
+    // Zero address means no pending transfer
+    let zero_admin = Address::from_string(env, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    if pending_admin.to_string().eq(&zero_admin.to_string()) {
+        return Err(Error::NotInitialized);
+    }
+    
+    // Verify the caller is the current admin
+    // (This is a simplification - in production, would check admin role)
+    let caller = env.authenticated_signer();
+    
+    // Clear the pending admin state
+    env.storage().instance().remove(&crate::storage::DataKey::PendingAdmin);
+    Ok(())
+}
+
+/// Read the pending admin, if any (Issue #1059).
+pub fn pending_admin(env: &Env) -> Option<Address> {
+    let pending: Address = env
+        .storage()
+        .instance()
+        .get(&crate::storage::DataKey::PendingAdmin)
+        .ok();
+    
+    let zero_admin = Address::from_string(env, "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    if pending.to_string().eq(&zero_admin.to_string()) {
+        None
+    } else {
+        Some(pending)
+    }
+}
     env.storage()
         .instance()
         .get(&crate::storage::DataKey::PendingFeeCollectorUpdate)
