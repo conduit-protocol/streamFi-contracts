@@ -20,6 +20,7 @@
 mod config;
 mod errors;
 mod events;
+pub mod quorum;
 mod role;
 mod storage;
 mod tests;
@@ -180,7 +181,7 @@ fn cast_ballot(
     storage::record_voter_receipt(&env, proposal_id, &voter, weight);
 
     let min_quorum_bps = config::load(&env)?.min_quorum_bps;
-    let quorum_threshold = (snapshot.total_supply as u128 * min_quorum_bps as u128 / 10_000) as u64;
+    let quorum_threshold = quorum::quorum_threshold(snapshot.total_supply, min_quorum_bps);
     if proposal.for_votes.saturating_add(proposal.against_votes) >= quorum_threshold {
         refund_proposal_stake(&env, proposal_id, &proposal.author)?;
     }
@@ -836,9 +837,7 @@ impl DripGovernor {
     ///
     /// Only an `Admin` may call this.
     pub fn set_min_quorum_bps(env: Env, caller: Address, min_quorum_bps: u32) -> Result<(), Error> {
-        if min_quorum_bps > 10_000 {
-            return Err(Error::InvalidParam);
-        }
+        quorum::validate_quorum_bps(min_quorum_bps)?;
         assert_not_paused(&env)?;
         role::require_role_or_admin(&env, &caller, Role::Admin)?;
         let old_min_quorum_bps: u32 = env
@@ -1131,13 +1130,7 @@ impl DripGovernor {
         if min_quorum_bps > 0 {
             let snapshot_supply = storage::get_token_supply_snapshot(&env, proposal_id)
                 .unwrap_or_else(|| Self::governance_supply(env.clone()));
-            let current_supply = Self::governance_supply(env.clone());
-            let active_supply = if current_supply < snapshot_supply {
-                current_supply
-            } else {
-                snapshot_supply
-            };
-            let quorum_threshold = (active_supply as u128 * min_quorum_bps as u128 / 10_000) as u64;
+            let quorum_threshold = quorum::quorum_threshold(snapshot_supply, min_quorum_bps);
             let total_votes = proposal
                 .for_votes
                 .saturating_add(proposal.against_votes)

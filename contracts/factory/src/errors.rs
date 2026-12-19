@@ -84,4 +84,8 @@ pub enum Error {
     WasmHashNotRegistered = 310,
     /// Factory is paused and cannot deploy new streams (#962).
     FactoryPaused = 311,
+    /// The requested WASM hash is already present in the version history.
+    WasmHashAlreadyRegistered = 312,
+    /// Per-token stream limits are invalid (e.g. min duration exceeds max).
+    InvalidLimits = 313,
 }

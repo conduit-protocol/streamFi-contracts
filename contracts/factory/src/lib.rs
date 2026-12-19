@@ -5,12 +5,16 @@ mod errors;
 mod events;
 mod governance;
 mod index;
+pub mod limits;
 mod pause;
 mod query;
 pub mod storage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_invariants;
 pub mod ttl;
+pub mod upgrade;
 
 // Import `token` as `tok` to avoid shadowing by any `token: Address` parameter.
 use soroban_sdk::{
@@ -21,7 +25,9 @@ use drip_common::is_zero_address;
 use drip_common::pause::PauseFlags;
 
 pub use errors::Error;
-pub use governance::{FeeCollectorUpdateProposal, FeeUpdateProposal, WasmVersionInfo};
+pub use governance::{FeeCollectorUpdateProposal, FeeUpdateProposal};
+pub use limits::TokenLimits;
+pub use upgrade::WasmVersionInfo;
 pub use pause::PauseType;
 use storage::DataKey;
 pub use storage::{
@@ -111,7 +117,7 @@ impl DripFactory {
         env.storage()
             .instance()
             .set(&DataKey::StreamWasmHash, &stream_wasm_hash);
-        governance::record_initial_wasm_version(&env, &stream_wasm_hash);
+        upgrade::record_initial_wasm_version(&env, &stream_wasm_hash);
         env.storage()
             .instance()
             .set(&DataKey::GovernorAddress, &governor);
@@ -269,6 +275,7 @@ impl DripFactory {
                 return Err(Error::InsufficientDeposit);
             }
         }
+        limits::validate_stream_limits(env, token, deposit, start_time, end_time)?;
         Ok(now)
     }
 
@@ -1137,7 +1144,50 @@ impl DripFactory {
     /// ledger at which its hash was set, so off-chain consumers can match a
     /// stream's deployment time to the code it was created with.
     pub fn wasm_version_history(env: Env) -> Vec<WasmVersionInfo> {
-        governance::wasm_version_history(&env)
+        upgrade::wasm_version_history(&env)
+    }
+
+    /// Read-only: the WASM hash registered at `version`, if any.
+    pub fn get_wasm_hash_by_version(env: Env, version: u32) -> Option<BytesN<32>> {
+        upgrade::get_wasm_hash_by_version(&env, version)
+    }
+
+    /// Configure per-token minimum deposit and duration guardrails (governor only).
+    pub fn set_token_limits(
+        env: Env,
+        token: Address,
+        min_deposit: i128,
+        min_duration: u64,
+        max_duration: u64,
+    ) -> Result<(), Error> {
+        let governor: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::GovernorAddress)
+            .ok_or(Error::NotInitialized)?;
+        governor.require_auth();
+        pause::require_not_paused(&env)?;
+        limits::set_token_limits(
+            &env,
+            &token,
+            &TokenLimits {
+                min_deposit,
+                min_duration,
+                max_duration,
+            },
+        )?;
+        ttl::bump_instance(&env);
+        Ok(())
+    }
+
+    /// Read-only: configured per-token stream guardrails, if any.
+    pub fn token_limits(env: Env, token: Address) -> Option<TokenLimits> {
+        limits::get_token_limits(&env, &token)
+    }
+
+    /// Read-only: alias for [`Self::token_limits`].
+    pub fn get_token_limits(env: Env, token: Address) -> Option<TokenLimits> {
+        Self::token_limits(env, token)
     }
 
     /// Read-only: the WASM hash currently configured for stream deployments (Issue #626).

@@ -15,6 +15,7 @@ drip-stream = { path = "../stream" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+token-vault = { path = "../token-vault", features = ["testutils"] }
 
 [features]
 testutils = ["soroban-sdk/testutils", "drip-common/testutils"]

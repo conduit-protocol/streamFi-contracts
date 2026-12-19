@@ -4,9 +4,7 @@ use drip_common::is_zero_address;
 
 use crate::storage::DataKey;
 use crate::Error;
-
-/// Maximum quorum threshold in basis points (10,000 = 100%).
-pub const MAX_QUORUM_BPS: u32 = 10_000;
+pub use crate::quorum::{MAX_QUORUM_BPS, MIN_QUORUM_BPS};
 
 /// Minimum voting period: 17280 ledgers (~1 day on Soroban) (Issue #772).
 /// Prevents flash-loan voting attacks and allows DAO participants time to react.
@@ -111,9 +109,7 @@ pub fn validate_config_bounds(
     min_quorum_bps: u32,
     voting_period_ledgers: u32,
 ) -> Result<(), Error> {
-    if min_quorum_bps > MAX_QUORUM_BPS {
-        return Err(Error::InvalidParam);
-    }
+    crate::quorum::validate_quorum_bps(min_quorum_bps)?;
     if !(MIN_VOTING_PERIOD_LEDGERS..=MAX_VOTING_PERIOD_LEDGERS).contains(&voting_period_ledgers) {
         return Err(Error::InvalidParam);
     }

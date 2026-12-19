@@ -397,6 +397,7 @@ dependencies = [
  "drip-governor",
  "drip-stream",
  "soroban-sdk",
+ "token-vault",
 ]
 
 [[package]]

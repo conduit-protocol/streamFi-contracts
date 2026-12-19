@@ -501,7 +501,7 @@ fn test_quorum_calculation_with_fractional_tokens() {
     configure_proposal_stake(&env, &client, &authority);
 
     // Set governance supply to odd number (11) and min_quorum_bps to 4545 (≈45%)
-    // 11 * 4545 / 10000 = 4.9995, which truncates to 4 votes required
+    // 11 * 4545 / 10000 = 4.9995, which rounds up to 5 votes required
     client.set_governance_supply(&authority, &11);
     client.set_min_quorum_bps(&authority, &4545);
 
@@ -511,21 +511,19 @@ fn test_quorum_calculation_with_fractional_tokens() {
     let current_time = env.ledger().timestamp();
     env.ledger().set_timestamp(current_time + 604_800);
 
-    // 3 votes -> 3 < 4 -> fails with QuorumNotMet
-    let voter1 = Address::generate(&env);
-    let voter2 = Address::generate(&env);
-    let voter3 = Address::generate(&env);
-    assert!(client.try_cast_vote(&voter1, &proposal_id, &true).is_ok());
-    assert!(client.try_cast_vote(&voter2, &proposal_id, &true).is_ok());
-    assert!(client.try_cast_vote(&voter3, &proposal_id, &true).is_ok());
+    // 4 votes -> 4 < 5 -> fails with QuorumNotMet
+    for _ in 0..4 {
+        let voter = Address::generate(&env);
+        assert!(client.try_cast_vote(&voter, &proposal_id, &true).is_ok());
+    }
     assert_eq!(
         client.try_execute_proposal(&authority, &proposal_id),
         Err(Ok(Error::QuorumNotMet))
     );
 
-    // 4th vote -> total = 4 >= 4 -> quorum met!
-    let voter4 = Address::generate(&env);
-    assert!(client.try_cast_vote(&voter4, &proposal_id, &true).is_ok());
+    // 5th vote -> total = 5 >= 5 -> quorum met!
+    let voter5 = Address::generate(&env);
+    assert!(client.try_cast_vote(&voter5, &proposal_id, &true).is_ok());
     assert!(client
         .try_execute_proposal(&authority, &proposal_id)
         .is_ok());
@@ -578,7 +576,7 @@ fn test_quorum_calculation_with_small_supply_and_low_threshold() {
     configure_proposal_stake(&env, &client, &authority);
 
     // Set governance supply to 3 and min_quorum_bps to 3334 (≈33.34%)
-    // 3 * 3334 / 10000 = 1.0002, which truncates to 1 vote required
+    // 3 * 3334 / 10000 = 1.0002, which rounds up to 2 votes required
     client.set_governance_supply(&authority, &3);
     client.set_min_quorum_bps(&authority, &3334);
 
@@ -588,9 +586,17 @@ fn test_quorum_calculation_with_small_supply_and_low_threshold() {
     let current_time = env.ledger().timestamp();
     env.ledger().set_timestamp(current_time + 604_800);
 
-    // Single vote meets quorum (1 >= 1)
+    // One vote is not enough (1 < 2)
     let voter1 = Address::generate(&env);
     assert!(client.try_cast_vote(&voter1, &proposal_id, &true).is_ok());
+    assert_eq!(
+        client.try_execute_proposal(&authority, &proposal_id),
+        Err(Ok(Error::QuorumNotMet))
+    );
+
+    // Second vote meets quorum (2 >= 2)
+    let voter2 = Address::generate(&env);
+    assert!(client.try_cast_vote(&voter2, &proposal_id, &true).is_ok());
     assert!(client
         .try_execute_proposal(&authority, &proposal_id)
         .is_ok());

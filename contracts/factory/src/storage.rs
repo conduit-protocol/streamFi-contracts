@@ -377,6 +377,10 @@ pub enum DataKey {
     /// `write_active_stream_count` / `increment_active_stream_count` /
     /// `decrement_active_stream_count` below, which renew the TTL.
     ActiveStreamCount,
+    /// **Persistent storage.** Per-token stream creation guardrails.
+    /// Key: `DataKey::TokenLimits(Address)` — the token contract address
+    /// Value: `TokenLimits` — minimum deposit and duration bounds.
+    TokenLimits(Address),
 }
 
 // ── Active stream count (issue #960) ──────────────────────────────────────
