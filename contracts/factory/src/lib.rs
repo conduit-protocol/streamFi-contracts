@@ -676,15 +676,9 @@ impl DripFactory {
         MAX_BATCH_SIZE
     }
 
-    /// Derives deterministic deployment salt from sender, recipient, nonce, and token (Issue #764).
-    pub fn derive_salt(
-        env: Env,
-        sender: Address,
-        recipient: Address,
-        nonce: u64,
-        token: Address,
-    ) -> BytesN<32> {
-        deploy::derive_salt(&env, &sender, &recipient, nonce, &token)
+    /// Derives deterministic deployment salt from sender, token, and per-sender nonce (Issue #1054).
+    pub fn derive_salt(env: Env, sender: Address, token: Address, nonce: u64) -> BytesN<32> {
+        deploy::derive_salt(&env, &sender, &token, nonce)
     }
 
     /// Read-only helper: derives deterministic salt from stream ID (Issue #684).

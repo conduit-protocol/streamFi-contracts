@@ -16,35 +16,13 @@ pub fn compute_salt(env: &Env, stream_id: u64) -> BytesN<32> {
         .into()
 }
 
-/// Derives a deterministic deployment salt from sender, recipient, nonce, token, ledger sequence, and timestamp (Issue #764).
-/// Incorporates ledger sequence and timestamp to prevent front-running and address collision.
-pub fn derive_salt(
-    env: &Env,
-    sender: &Address,
-    recipient: &Address,
-    nonce: u64,
-    token: &Address,
-) -> BytesN<32> {
+/// Derives a deterministic deployment salt from sender, token, and per-sender nonce (Issue #1054).
+/// Hashes `(sender, token, per_sender_nonce)` to allow collision-free off-chain address precomputation.
+pub fn derive_salt(env: &Env, sender: &Address, token: &Address, nonce: u64) -> BytesN<32> {
     let mut payload = soroban_sdk::Bytes::new(env);
     payload.append(&sender.to_xdr(env));
-    payload.append(&recipient.to_xdr(env));
-    payload.append(&soroban_sdk::Bytes::from_array(env, &nonce.to_be_bytes()));
     payload.append(&token.to_xdr(env));
-
-    // Append ledger sequence (u32 as 4 BE bytes) and timestamp (u64 as 8 BE bytes)
-    // to prevent pre-computation of the salt address before transaction inclusion.
-    let sequence = env.ledger().sequence();
-    payload.append(&soroban_sdk::Bytes::from_array(
-        env,
-        &sequence.to_be_bytes(),
-    ));
-
-    let timestamp = env.ledger().timestamp();
-    payload.append(&soroban_sdk::Bytes::from_array(
-        env,
-        &timestamp.to_be_bytes(),
-    ));
-
+    payload.append(&soroban_sdk::Bytes::from_array(env, &nonce.to_be_bytes()));
     env.crypto().sha256(&payload).into()
 }
 
@@ -54,6 +32,14 @@ pub fn deploy_stream_with_salt(
     salt: BytesN<32>,
     init_args: Vec<Val>,
 ) -> Result<Address, Error> {
+    // Validate registered stream WASM hash before attempting deployment (Issue #1055).
+    let zero_hash = BytesN::from_array(env, &[0u8; 32]);
+    let stored_hash: Option<BytesN<32>> = env.storage().instance().get(&DataKey::StreamWasmHash);
+    match stored_hash {
+        Some(hash) if hash != zero_hash => {}
+        _ => return Err(Error::WasmHashNotRegistered),
+    }
+
     let salt_key = DataKey::SaltUsed(salt.clone());
     if env.storage().persistent().has(&salt_key) {
         return Err(Error::SaltAlreadyUsed);
@@ -97,7 +83,7 @@ pub fn next_sender_nonce(env: &Env, sender: &Address) -> Result<u64, Error> {
 /// Deploys and initializes a stream contract with a sender-scoped salt
 /// (Issue #957), then emits `StreamContractDeployed` (Issue #958).
 ///
-/// The salt is `derive_salt(sender, recipient, nonce, token)`, where `nonce` is
+/// The salt is `derive_salt(sender, token, per_sender_nonce)`, where `nonce` is
 /// the sender's next deployment nonce. Two users, or one user deploying twice,
 /// therefore never derive the same address.
 ///
@@ -114,7 +100,7 @@ pub fn deploy_stream(
     init_args: Vec<Val>,
 ) -> Result<(Address, BytesN<32>), Error> {
     let nonce = next_sender_nonce(env, sender)?;
-    let salt = derive_salt(env, sender, recipient, nonce, token);
+    let salt = derive_salt(env, sender, token, nonce);
     let addr = deploy_stream_with_salt(env, wasm_hash, salt.clone(), init_args)?;
     events::stream_contract_deployed(env, stream_id, sender, recipient, &addr);
     Ok((addr, salt))

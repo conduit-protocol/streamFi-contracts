@@ -4661,3 +4661,121 @@ fn minimum_withdrawal_interval_prevents_rapid_reentrancy() {
     let result = s.client.try_withdraw(&1);
     assert_eq!(result, Err(Ok(Error::WithdrawalTooFrequent)));
 }
+
+#[test]
+fn unauthorized_accounts_cannot_cancel_pause_or_transfer_stream() {
+    let s = Setup::new(100, 3_600, false);
+    let stranger = Address::generate(&s.env);
+    let new_recipient = Address::generate(&s.env);
+
+    // unauthorized cancel (non-sender/non-recipient)
+    s.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "cancel",
+            args: (&stranger,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_cancel(&stranger).is_err());
+    assert!(!s.client.info().is_cancelled());
+
+    // unauthorized pause (non-sender/non-recipient)
+    s.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "pause",
+            args: (&stranger,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_pause(&stranger).is_err());
+    assert!(!s.client.info().is_paused());
+
+    // unauthorized transfer (recipient-only operation)
+    s.env.mock_auths(&[MockAuth {
+        address: &stranger,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "transfer_recipient",
+            args: (&new_recipient,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_transfer_recipient(&new_recipient).is_err());
+    assert_eq!(s.client.recipient(), s.recipient);
+}
+
+#[test]
+fn multi_pause_partial_withdrawal_sequence_preserves_accounting() {
+    let rate = 100i128;
+    let duration = 1_000u64;
+    let s = Setup::new(rate, duration, true);
+    let deposit = rate * duration as i128;
+
+    s.advance_secs(100);
+    let w1 = s.client.withdraw(&3_000);
+    assert_eq!(w1, 3_000);
+
+    s.client.pause(&s.sender);
+    s.advance_secs(100); // paused: no accrual
+    s.client.resume(&s.sender);
+
+    s.advance_secs(100);
+    let w2 = s.client.withdraw(&2_000);
+    assert_eq!(w2, 2_000);
+
+    s.client.pause(&s.sender);
+    s.advance_secs(50); // paused: no accrual
+    s.client.resume(&s.sender);
+
+    s.advance_secs(50);
+    let available = s.client.withdrawable();
+    let w3 = s.client.withdraw(&available);
+    assert_eq!(w3, available);
+
+    // Cancel settles remaining earned amount to recipient and refunds sender.
+    s.client.cancel(&s.sender);
+
+    let recipient_balance = s.token.balance(&s.recipient);
+    let sender_balance = s.token.balance(&s.sender);
+    let info = s.client.info();
+
+    assert_eq!(recipient_balance + sender_balance, deposit);
+    assert_eq!(info.withdrawn + sender_balance, deposit);
+    assert!(info.is_cancelled());
+}
+
+#[test]
+fn repeated_pause_withdraw_cycles_settle_full_deposit() {
+    let rate = 50i128;
+    let duration = 200u64;
+    let s = Setup::new(rate, duration, true);
+    let deposit = rate * duration as i128;
+
+    for _ in 0..3 {
+        s.advance_secs(20);
+        let avail = s.client.withdrawable();
+        if avail > 0 {
+            s.client.withdraw(&(avail / 2));
+        }
+        s.client.pause(&s.sender);
+        s.advance_secs(10); // no accrual while paused
+        s.client.resume(&s.sender);
+    }
+
+    s.advance_secs(200); // past end
+    let remaining = s.client.withdrawable();
+    if remaining > 0 {
+        s.client.withdraw(&remaining);
+    }
+    s.client.cancel(&s.sender);
+
+    let recipient_balance = s.token.balance(&s.recipient);
+    let sender_balance = s.token.balance(&s.sender);
+    let info = s.client.info();
+    assert_eq!(recipient_balance + sender_balance, deposit);
+    assert_eq!(info.withdrawn + sender_balance, deposit);
+}
